@@ -1,0 +1,14 @@
+# Qué sube la CLI de Vercel (`vercel deploy` desde la raíz del repositorio). El
+# proyecto de Vercel usa Root Directory `web`: solo hace falta el panel. Android,
+# Supabase, docs y la configuración de GitHub no se suben.
+/*
+!web
+
+# Dentro de web/: nunca secretos locales ni resultados de compilación o pruebas.
+web/.env*
+web/node_modules
+web/.next
+web/out
+web/*.tsbuildinfo
+web/next-env.d.ts
+web/e2e/falla.png

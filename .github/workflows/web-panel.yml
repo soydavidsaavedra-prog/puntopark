@@ -1,0 +1,176 @@
+name: Panel web
+
+# Panel administrativo (web/). Dos trabajos:
+# 1. Lint, tipos, pruebas unitarias y build, sin servidor.
+# 2. Punta a punta en un navegador contra un Supabase LOCAL en Docker dentro del
+#    runner, con las migraciones del repositorio y datos PRUEBA. No se conecta a
+#    ningún proyecto remoto ni usa secretos del repositorio; el stack se destruye
+#    al terminar. La clave de servicio local solo se usa para crear las cuentas
+#    PRUEBA y nunca llega al panel.
+# Solo a mano (Actions → este flujo → Run workflow): ahorra minutos de GitHub Actions.
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: web-panel-${{ github.ref }}
+  cancel-in-progress: true
+
+defaults:
+  run:
+    working-directory: web
+
+jobs:
+  checks:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - run: npm ci
+      - run: npm run lint
+      - run: npm run typecheck
+      - run: npm test
+      - name: "Build (sin configuración, las páginas se arman al pedirlas)"
+        run: npm run build
+        env:
+          NEXT_TELEMETRY_DISABLED: "1"
+      - name: Sin tokens en el código del navegador (descarga de la APK)
+        run: npx vitest run tests/apk.test.ts
+      - name: Sin dependencias de producción vulnerables
+        run: npm audit --omit=dev --audit-level=high
+
+  e2e:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+
+      - name: Instalar Supabase CLI
+        uses: supabase/setup-cli@v1
+        with:
+          version: 2.121.0
+
+      - name: Iniciar Supabase local (base, Auth y API)
+        working-directory: .
+        run: |
+          # Igual que en «Envío de la cola contra Supabase local»: solo en este runner se
+          # enciende el proveedor de correo; el registro público sigue cerrado.
+          python3 - <<'PY'
+          import re
+          p = "supabase/config.toml"
+          s = open(p).read()
+          s, n = re.subn(r"(\[auth\.email\]\n(?:#.*\n)*)enable_signup = false", r"\1enable_signup = true", s)
+          assert n == 1, "No se encontró [auth.email] enable_signup"
+          open(p, "w").write(s)
+          PY
+          supabase start -x studio,imgproxy,edge-runtime,logflare,vector,realtime,storage-api,postgres-meta
+
+      - name: Cuentas y datos PRUEBA en el stack local
+        working-directory: .
+        run: |
+          set -euo pipefail
+          eval "$(supabase status -o env)"
+          echo "::add-mask::$SERVICE_ROLE_KEY"
+          if [ -z "${PUBLISHABLE_KEY:-}" ]; then echo "La CLI no entregó PUBLISHABLE_KEY"; exit 1; fi
+          echo "::add-mask::$PUBLISHABLE_KEY"
+          PASSWORD="$(openssl rand -hex 16)"
+          echo "::add-mask::$PASSWORD"
+          for who in dueno supervisora empleado; do
+            curl -fsS -X POST "$API_URL/auth/v1/admin/users" \
+              -H "apikey: $SERVICE_ROLE_KEY" -H "Authorization: Bearer $SERVICE_ROLE_KEY" \
+              -H "Content-Type: application/json" \
+              -d "{\"email\":\"$who.panel@example.com\",\"password\":\"$PASSWORD\",\"email_confirm\":true}" > /dev/null
+          done
+          psql "$DB_URL" -X -q -v ON_ERROR_STOP=1 -f web/e2e/seed.sql
+          echo "DB_URL=$DB_URL" >> "$GITHUB_ENV"
+          {
+            echo "SUPABASE_URL=$API_URL"
+            echo "SUPABASE_PUBLISHABLE_KEY=$PUBLISHABLE_KEY"
+            echo "E2E_PASSWORD=$PASSWORD"
+          } >> "$GITHUB_ENV"
+
+      - run: npm ci
+      - name: Build y arranque del panel
+        env:
+          NEXT_TELEMETRY_DISABLED: "1"
+          # La prueba corre con la CSP encendida para demostrar que no rompe nada.
+          # En staging y producción sigue apagada hasta que se decida.
+          PANEL_CSP: enforce
+        run: |
+          npm run build
+          nohup npx next start -p 3000 > ../panel.log 2>&1 &
+          for i in $(seq 1 60); do curl -fs -o /dev/null http://127.0.0.1:3000/login && exit 0; sleep 1; done
+          cat ../panel.log; exit 1
+
+      - name: Navegador (Playwright, fuera de las dependencias del panel)
+        run: |
+          npm install --no-save playwright@1.63.0
+          npx playwright install --with-deps chromium
+
+      - name: Prueba de punta a punta
+        env:
+          PANEL_URL: http://127.0.0.1:3000
+          E2E_SCREENSHOTS: ${{ github.workspace }}/capturas
+          E2E_CSP: enforce
+        run: node e2e/panel.mjs
+
+      - name: Datos PRUEBA del dinero (retiros, gastos, cierres y débitos)
+        working-directory: .
+        run: psql "$DB_URL" -X -q -o /dev/null -v ON_ERROR_STOP=1 -f web/e2e/seed-dinero.sql
+
+      - name: Prueba de punta a punta del dinero (P14–P20, sesiones reales)
+        env:
+          PANEL_URL: http://127.0.0.1:3000
+          E2E_SCREENSHOTS: ${{ github.workspace }}/capturas
+        run: node e2e/dinero.mjs
+
+      - name: Prueba de punta a punta de desempeño y bonos (P22, sesiones reales)
+        env:
+          PANEL_URL: http://127.0.0.1:3000
+          E2E_SCREENSHOTS: ${{ github.workspace }}/capturas
+        run: node e2e/bonos.mjs
+
+      - name: Desempeño del panel (red lenta y 80 ms de ida y vuelta hacia Supabase)
+        # Medición, no prueba: queda en el resumen de la ejecución y no frena la CI.
+        continue-on-error: true
+        env:
+          NEXT_TELEMETRY_DISABLED: "1"
+          PANEL_CSP: enforce
+        run: |
+          api_port="${SUPABASE_URL##*:}"
+          DESDE=54329 HACIA="127.0.0.1:${api_port%%/*}" DEMORA_MS=40 nohup node e2e/latencia.mjs > ../latencia.log 2>&1 &
+          SUPABASE_URL=http://127.0.0.1:54329 nohup npx next start -p 3001 > ../panel-lento.log 2>&1 &
+          for i in $(seq 1 60); do curl -fs -o /dev/null http://127.0.0.1:3001/login && break; sleep 1; done
+          PANEL_URL=http://127.0.0.1:3001 MEDICION_JSON=../medicion.json node e2e/medir.mjs
+
+      - name: Capturas del panel (datos PRUEBA)
+        if: always()
+        # Las capturas son auxiliares; la cuota de GitHub no debe invalidar los E2E.
+        continue-on-error: true
+        uses: actions/upload-artifact@v4
+        with:
+          name: panel-capturas
+          path: capturas/
+          if-no-files-found: ignore
+          retention-days: 1
+
+      - name: Registro del panel
+        if: failure()
+        run: tail -n 200 ../panel.log || true
+
+      - name: Detener
+        if: always()
+        working-directory: .
+        run: supabase stop --no-backup

@@ -1,0 +1,73 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
+
+    <!-- Cámara: leer el QR del ticket y la matrícula. Se pide al usarla. -->
+    <uses-permission android:name="android.permission.CAMERA" />
+    <uses-feature
+        android:name="android.hardware.camera"
+        android:required="false" />
+
+    <!-- Impresora Bluetooth clásica ya emparejada. Android 11 o anterior: permisos
+         clásicos (al instalar). Android 12+: BLUETOOTH_CONNECT en tiempo de
+         ejecución. No se escanea: ni BLUETOOTH_SCAN ni ubicación. -->
+    <uses-permission
+        android:name="android.permission.BLUETOOTH"
+        android:maxSdkVersion="30" />
+    <uses-permission
+        android:name="android.permission.BLUETOOTH_ADMIN"
+        android:maxSdkVersion="30" />
+    <uses-permission android:name="android.permission.BLUETOOTH_CONNECT" />
+    <uses-feature
+        android:name="android.hardware.bluetooth"
+        android:required="false" />
+
+    <!-- INTERNET: cuenta del dueño (fase 5) y envío de la cola al servidor (fase 6).
+         La operación del estacionamiento sigue funcionando sin red.
+         Con este permiso, ML Kit puede enviar a Google las métricas de uso y
+         rendimiento que documenta en sus términos; se aceptan tal cual (decisión
+         del 20-10-2026), sin bloqueos no oficiales. Las imágenes y los textos
+         reconocidos se procesan en el teléfono y la app no los envía a ningún lado.
+         ACCESS_NETWORK_STATE (autorizado el 21-10-2026): solo para saber cuándo vuelve
+         la red y reintentar el envío. No da acceso a datos. -->
+    <uses-permission android:name="android.permission.INTERNET" />
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+
+    <!-- WorkManager agrega WAKE_LOCK, RECEIVE_BOOT_COMPLETED y FOREGROUND_SERVICE
+         (autorizados el 22-10-2026): envía la cola con la app cerrada, solo con red y
+         solo si el envío está activado. Tras reiniciar el teléfono vuelve a programarse. -->
+
+    <!-- allowBackup=false: las matrículas no se copian a la nube de Google.
+         La copia de seguridad será una función propia y explícita (Fase 4). -->
+    <application
+        android:name=".EstacionamientoApp"
+        android:allowBackup="false"
+        android:dataExtractionRules="@xml/data_extraction_rules"
+        android:icon="@mipmap/ic_launcher"
+        android:label="@string/app_name"
+        android:supportsRtl="true"
+        android:theme="@style/Theme.Estacionamiento">
+        <activity
+            android:name=".MainActivity"
+            android:exported="true"
+            android:windowSoftInputMode="adjustResize">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
+
+        <!-- Comparte la imagen del reporte de cierre con la hoja de compartir de Android.
+             Solo expone la carpeta temporal de reportes (caché), con permiso de lectura
+             puntual para la app elegida. No agrega permisos. -->
+        <provider
+            android:name="androidx.core.content.FileProvider"
+            android:authorities="${applicationId}.fileprovider"
+            android:exported="false"
+            android:grantUriPermissions="true">
+            <meta-data
+                android:name="android.support.FILE_PROVIDER_PATHS"
+                android:resource="@xml/file_paths" />
+        </provider>
+    </application>
+</manifest>

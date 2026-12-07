@@ -1,0 +1,132 @@
+name: Envío de la cola contra Supabase local
+
+# Prueba de integración del envío (app ↔ servidor) con un Supabase LOCAL en Docker
+# dentro del runner: migraciones, P19, P20 y semilla del repositorio, supabase-kt real y el
+# mismo transporte de la app. No se conecta a ningún proyecto remoto ni usa secretos
+# del repositorio. Las cuentas de PRUEBA se crean solo en este stack local, que se
+# destruye al terminar.
+# Solo a mano (Actions → este flujo → Run workflow): ahorra minutos de GitHub Actions.
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: sync-integration-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  it:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Instalar JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Instalar Android SDK
+        uses: android-actions/setup-android@v3
+        with:
+          packages: "platform-tools platforms;android-35 build-tools;35.0.0"
+
+      - name: Configurar Gradle (caché)
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Instalar Supabase CLI
+        uses: supabase/setup-cli@v1
+        with:
+          version: 2.121.0
+
+      - name: Iniciar Supabase local (base, Auth y API)
+        run: |
+          # Como en el proyecto real, se entra con correo y contraseña. En config.toml
+          # [auth.email] enable_signup = false apaga el proveedor de correo en local; solo en
+          # este runner se enciende. El registro público sigue cerrado por [auth] enable_signup.
+          python3 - <<'PY'
+          import re
+          p = "supabase/config.toml"
+          s = open(p).read()
+          s, n = re.subn(r"(\[auth\.email\]\n(?:#.*\n)*)enable_signup = false", r"\1enable_signup = true", s)
+          assert n == 1, "No se encontró [auth.email] enable_signup"
+          open(p, "w").write(s)
+          PY
+          supabase start -x studio,imgproxy,edge-runtime,logflare,vector,realtime,storage-api,postgres-meta
+
+      - name: Cuentas de PRUEBA en el stack local
+        run: |
+          set -euo pipefail
+          eval "$(supabase status -o env)"
+          # Claves del stack local (de ejemplo, no del proyecto); se ocultan igual en el registro.
+          echo "::add-mask::$SERVICE_ROLE_KEY"
+          KEY="${PUBLISHABLE_KEY:-$ANON_KEY}"
+          PASSWORD="$(openssl rand -hex 16)"
+          echo "::add-mask::$PASSWORD"
+          for who in dueno ana bea; do
+            curl -fsS -X POST "$API_URL/auth/v1/admin/users" \
+              -H "apikey: $SERVICE_ROLE_KEY" -H "Authorization: Bearer $SERVICE_ROLE_KEY" \
+              -H "Content-Type: application/json" \
+              -d "{\"email\":\"$who.prueba@example.com\",\"password\":\"$PASSWORD\",\"email_confirm\":true}" > /dev/null
+          done
+          psql "$DB_URL" -X -q -v ON_ERROR_STOP=1 <<'SQL'
+          insert into public.profile (id, display_name, role)
+          select id, case email when 'dueno.prueba@example.com' then 'PRUEBA Dueño'
+                                when 'ana.prueba@example.com' then 'PRUEBA Ana' else 'PRUEBA Bea' end,
+                 case email when 'dueno.prueba@example.com' then 'OWNER' else 'EMPLOYEE' end
+          from auth.users where email like '%.prueba@example.com';
+          SQL
+          # P19 a P22 y la vigencia ya vienen con las migraciones, igual que en DEV.
+          {
+            echo "IT_SUPABASE_URL=$API_URL"
+            echo "IT_SUPABASE_KEY=$KEY"
+            echo "IT_PASSWORD=$PASSWORD"
+            echo "IT_OWNER_EMAIL=dueno.prueba@example.com"
+            echo "IT_ANA_EMAIL=ana.prueba@example.com"
+            echo "IT_BEA_EMAIL=bea.prueba@example.com"
+          } >> "$GITHUB_ENV"
+
+      - name: Prueba de integración del envío
+        run: |
+          chmod +x gradlew
+          ./gradlew --no-daemon --stacktrace :app:testDebugUnitTest --tests 'com.estacionamiento.app.data.SupabaseLocalIT'
+          # Confirma que corrió (sin las variables se omitiría en silencio).
+          python3 - <<'PY'
+          import glob, sys, xml.etree.ElementTree as ET
+          files = glob.glob("app/build/test-results/testDebugUnitTest/TEST-*SupabaseLocalIT.xml")
+          if not files: sys.exit("No hay resultados de SupabaseLocalIT")
+          s = ET.parse(files[0]).getroot()
+          tests, skipped = int(s.get("tests")), int(s.get("skipped"))
+          print(f"SupabaseLocalIT: {tests} pruebas, {skipped} omitidas")
+          if tests == 0 or skipped: sys.exit("SupabaseLocalIT no corrió completa")
+          PY
+
+      - name: Resultado
+        if: always()
+        run: |
+          {
+            echo "## Envío contra Supabase local"
+            ls app/build/test-results/testDebugUnitTest/TEST-*SupabaseLocalIT.xml >/dev/null 2>&1 \
+              && grep -o 'tests="[0-9]*" skipped="[0-9]*" failures="[0-9]*" errors="[0-9]*"' app/build/test-results/testDebugUnitTest/TEST-*SupabaseLocalIT.xml \
+              || echo "Sin resultados"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Detalle de las pruebas que fallaron
+        if: failure()
+        run: |
+          python3 - <<'PY'
+          import glob, xml.etree.ElementTree as ET
+          for f in glob.glob("app/build/test-results/testDebugUnitTest/TEST-*SupabaseLocalIT.xml"):
+              for case in ET.parse(f).getroot().iter("testcase"):
+                  for bad in list(case.findall("failure")) + list(case.findall("error")):
+                      print("==", case.get("name"))
+                      print("\n".join((bad.text or "").splitlines()[:60]))
+          PY
+
+      - name: Detener
+        if: always()
+        run: supabase stop --no-backup

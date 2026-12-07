@@ -1,0 +1,243 @@
+name: Compilar APK
+
+# Compila la app Android de ESTE cliente (cliente/cliente.json), corre todas las pruebas
+# y, si se marca «publicar», la publica como pre-release de GitHub para instalarla en
+# los teléfonos. Solo a mano (Actions → Compilar APK → Run workflow): cada ejecución
+# gasta unos 10 a 15 minutos de GitHub Actions.
+on:
+  workflow_dispatch:
+    inputs:
+      publicar:
+        description: "Publicar la APK como pre-release (para descargarla e instalarla)"
+        required: false
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: compilar-apk-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    # contents: write solo lo usa el paso «Publicar APK como pre-release».
+    permissions:
+      contents: write
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Configuración del cliente al día
+        run: |
+          pip install --quiet pillow
+          python3 tools/cliente/aplicar.py --verificar
+          python3 - <<'PY' >> "$GITHUB_ENV"
+          import json
+          c = json.load(open("cliente/cliente.json", encoding="utf-8"))
+          print(f"CLIENTE_SLUG={c['slug']}")
+          print(f"CLIENTE_VERSION={c['android']['versionName']}")
+          print(f"SUPABASE_URL={c['supabase']['url']}")
+          PY
+
+      - name: Instalar JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Instalar Android SDK
+        uses: android-actions/setup-android@v3
+        with:
+          packages: "platform-tools platforms;android-35 build-tools;35.0.0"
+
+      - name: Configurar Gradle (caché)
+        uses: gradle/actions/setup-gradle@v4
+
+      # Clave de firma PROPIA de este cliente (secreto CLAVE_FIRMA_BASE64, ver LEEME.md).
+      # Con la misma clave, cada APK nueva se instala encima de la anterior sin perder datos.
+      # Sin el secreto se compila igual, pero no se publica: una APK con clave temporal
+      # obligaría a desinstalar (y borrar los datos del teléfono) para actualizar.
+      - name: Clave de firma del cliente
+        env:
+          CLAVE_FIRMA_BASE64: ${{ secrets.CLAVE_FIRMA_BASE64 }}
+        run: |
+          if [ -n "$CLAVE_FIRMA_BASE64" ]; then
+            mkdir -p ~/.android
+            echo "$CLAVE_FIRMA_BASE64" | base64 -d > ~/.android/debug.keystore
+            echo "SIGNING=estable" >> "$GITHUB_ENV"
+          else
+            echo "SIGNING=temporal" >> "$GITHUB_ENV"
+            echo "::warning::Falta el secreto CLAVE_FIRMA_BASE64: la APK usa una clave temporal y no se publica."
+          fi
+
+      - name: Pruebas unitarias e integración
+        run: |
+          chmod +x gradlew
+          set -o pipefail
+          ./gradlew --no-daemon --stacktrace :core:test :domain:test :printer-escpos:test :app:testDebugUnitTest 2>&1 | tee gradle-pruebas.log
+
+      - name: Compilar APK de depuración
+        run: ./gradlew --no-daemon --stacktrace :app:assembleDebug
+
+      - name: Permisos del APK
+        run: |
+          APK=$(ls app/build/outputs/apk/debug/*.apk | head -1)
+          echo "Permisos declarados en el APK final:"
+          "$ANDROID_HOME/build-tools/35.0.0/aapt2" dump permissions "$APK" | tee permisos.txt
+          { echo "## Permisos del APK"; echo '```'; cat permisos.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+          # INTERNET: cuenta (fase 5) y envío de la cola (fase 6).
+          # ACCESS_NETWORK_STATE: autorizado el 21-10-2026 para reintentar al volver la red.
+          # WAKE_LOCK, RECEIVE_BOOT_COMPLETED y FOREGROUND_SERVICE: los agrega WorkManager para
+          # enviar la cola con la app cerrada; autorizados el 22-10-2026.
+          # Cualquier otro permiso hace fallar la compilación.
+          esperados="CAMERA BLUETOOTH BLUETOOTH_ADMIN BLUETOOTH_CONNECT INTERNET ACCESS_NETWORK_STATE WAKE_LOCK RECEIVE_BOOT_COMPLETED FOREGROUND_SERVICE DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION"
+          inesperados=0
+          for perm in $(grep -oE "name='[^']+'" permisos.txt | sed "s/name='//; s/'//"); do
+            corto="${perm##*.}"
+            case " $esperados " in
+              *" $corto "*) ;;
+              *) echo "::error::Permiso no esperado en el APK: $perm"; inesperados=1 ;;
+            esac
+          done
+          [ "$inesperados" -eq 0 ] || exit 1
+
+      - name: Sin claves secretas en el APK
+        run: |
+          set -o pipefail
+          APK=$(ls app/build/outputs/apk/debug/*.apk | head -1)
+          rm -rf apk-contenido && mkdir apk-contenido && unzip -q -o "$APK" -d apk-contenido
+          python3 - <<'PY' | tee -a "$GITHUB_STEP_SUMMARY"
+          import base64, json, os, re, sys
+          problemas, publicable = [], False
+          secreta = re.compile(rb"sb_secret_[A-Za-z0-9_-]{10,}")
+          publicable_re = re.compile(rb"sb_publishable_[A-Za-z0-9_-]{10,}")
+          jwt = re.compile(rb"eyJ[A-Za-z0-9_-]{8,}\.([A-Za-z0-9_-]{8,})\.[A-Za-z0-9_-]{8,}")
+          for raiz, _, archivos in os.walk("apk-contenido"):
+              for nombre in archivos:
+                  ruta = os.path.join(raiz, nombre)
+                  datos = open(ruta, "rb").read()
+                  if secreta.search(datos):
+                      problemas.append(f"{ruta}: contiene una clave sb_secret_")
+                  if publicable_re.search(datos):
+                      publicable = True
+                  for m in jwt.finditer(datos):
+                      cuerpo = m.group(1) + b"=" * (-len(m.group(1)) % 4)
+                      try:
+                          rol = json.loads(base64.urlsafe_b64decode(cuerpo)).get("role")
+                      except Exception:
+                          continue
+                      if rol == "service_role":
+                          problemas.append(f"{ruta}: JWT con rol service_role")
+                      elif rol is not None:
+                          problemas.append(f"{ruta}: JWT antigua con rol {rol}; la app solo debe llevar la publishable key")
+          print("## Claves en el APK")
+          print("- Publishable key incluida: " + ("sí" if publicable else "no (supabase vacío en cliente.json: la cuenta queda desactivada)"))
+          if problemas:
+              print("- **Problemas:**")
+              for p in problemas:
+                  print(f"  - {p}")
+              sys.exit(1)
+          print("- Sin claves secretas ni JWT de servicio.")
+          PY
+
+      - name: Resumen de pruebas
+        if: always()
+        run: |
+          python3 - <<'EOF' | tee -a "$GITHUB_STEP_SUMMARY"
+          import glob, xml.etree.ElementTree as ET
+          rows, total, bad = [], 0, 0
+          for f in sorted(glob.glob("**/build/test-results/**/*.xml", recursive=True)):
+              s = ET.parse(f).getroot()
+              t, fl, er, sk = (int(s.get(k, 0)) for k in ("tests", "failures", "errors", "skipped"))
+              total += t; bad += fl + er
+              rows.append(f"| {s.get('name')} | {t} | {fl + er} | {sk} |")
+          print("## Pruebas automatizadas")
+          print(f"**{total} pruebas, {bad} fallidas**" if total else "**No se ejecutaron pruebas**")
+          print("\n| Suite | Pruebas | Fallidas | Omitidas |\n|---|---|---|---|")
+          print("\n".join(rows))
+          EOF
+          echo "" >> "$GITHUB_STEP_SUMMARY"
+          echo "Firma del APK: **${SIGNING:-desconocida}**" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Mostrar esquema Room nuevo o cambiado
+        if: always()
+        run: |
+          # Solo los esquemas que aún no están en el repositorio (o que cambiaron), para copiarlos.
+          git status --porcelain app/schemas || true
+          for f in $(git status --porcelain --untracked-files=all app/schemas | awk '{print $2}'); do
+            echo "===== $f ====="
+            cat "$f"
+          done
+
+      - name: Detalle de las pruebas que fallaron
+        if: failure()
+        run: |
+          # Errores de compilación de Kotlin (si los hay); la traza de Gradle los deja muy arriba.
+          grep -E '^e: ' gradle-pruebas.log || true
+          python3 - <<'PY'
+          import glob, xml.etree.ElementTree as ET
+          for f in glob.glob("**/build/test-results/**/TEST-*.xml", recursive=True):
+              for case in ET.parse(f).getroot().iter("testcase"):
+                  for bad in list(case.findall("failure")) + list(case.findall("error")):
+                      print("==", case.get("classname"), case.get("name"))
+                      print("\n".join((bad.text or "").splitlines()[:6]))
+          PY
+
+      - name: Huella del APK
+        run: |
+          APK=$(ls app/build/outputs/apk/debug/*.apk | head -1)
+          {
+            echo "## APK"
+            echo "- Commit: \`${GITHUB_SHA}\` (rama \`${GITHUB_REF_NAME}\`)"
+            echo "- Versión: \`${CLIENTE_VERSION}\`"
+            echo "- Servidor: \`$(printf '%s' "$SUPABASE_URL" | sed -E 's#^https?://##; s#/.*##')\`"
+            echo "- SHA-256: \`$(sha256sum "$APK" | cut -d' ' -f1)\`"
+            echo "- Compruébalo antes de instalar: \`shasum -a 256 <archivo>.apk\` en el Mac."
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Guardar APK como artefacto (solo si no se publica; 1 día)
+        if: ${{ !inputs.publicar }}
+        continue-on-error: true
+        uses: actions/upload-artifact@v4
+        with:
+          name: apk-${{ github.run_number }}
+          path: app/build/outputs/apk/debug/*.apk
+          if-no-files-found: error
+          retention-days: 1
+
+      - name: Publicar APK como pre-release
+        if: ${{ inputs.publicar }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if [ "$SIGNING" != "estable" ]; then
+            echo "::error::No se publica sin la clave de firma del cliente (secreto CLAVE_FIRMA_BASE64)."
+            exit 1
+          fi
+          APK=$(ls app/build/outputs/apk/debug/*.apk | head -1)
+          TAG="apk-v${CLIENTE_VERSION}-${GITHUB_RUN_NUMBER}"
+          NOMBRE="${CLIENTE_SLUG}-${CLIENTE_VERSION}-${GITHUB_SHA::7}.apk"
+          cp "$APK" "$NOMBRE"
+          sha256sum "$NOMBRE" > "$NOMBRE.sha256"
+          gh release create "$TAG" "$NOMBRE" "$NOMBRE.sha256" \
+            --target "$GITHUB_SHA" --prerelease \
+            --title "App ${CLIENTE_VERSION} (${GITHUB_SHA::7})" \
+            --notes "APK firmada con la clave del cliente. Servidor: $(printf '%s' "$SUPABASE_URL" | sed -E 's#^https?://##; s#/.*##'). SHA-256: $(cut -d' ' -f1 "$NOMBRE.sha256")"
+          echo "- Pre-release: ${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/releases/tag/${TAG}" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Informes de pruebas (solo si algo falló; 1 día)
+        if: failure()
+        continue-on-error: true
+        uses: actions/upload-artifact@v4
+        with:
+          name: informes-pruebas-${{ github.run_number }}
+          path: |
+            **/build/reports/tests/
+            **/build/test-results/
+          if-no-files-found: ignore
+          retention-days: 1

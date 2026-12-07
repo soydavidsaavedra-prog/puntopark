@@ -1,0 +1,154 @@
+name: Supabase base de datos
+
+# Aplica las migraciones en un Supabase local real (Docker en el runner de
+# GitHub) y corre las pruebas de RLS e idempotencia. No se conecta a ningún
+# proyecto remoto ni usa secretos.
+# Solo a mano (Actions → este flujo → Run workflow): ahorra minutos de GitHub Actions.
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: supabase-db-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  db:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Instalar Supabase CLI
+        uses: supabase/setup-cli@v1
+        with:
+          version: 2.121.0
+
+      - name: Iniciar Postgres de Supabase con migraciones y semilla
+        run: supabase db start
+
+      - name: Pruebas de seguridad y sincronización
+        env:
+          DB_URL: postgresql://postgres:postgres@127.0.0.1:54322/postgres
+        run: |
+          set -o pipefail
+          for f in supabase/tests/*.sql; do
+            echo "== $f"
+            psql "$DB_URL" -X -q -v ON_ERROR_STOP=1 -o /dev/null -f "$f" 2>&1 \
+              | sed -E 's/^psql:[^ ]+ (NOTICE|ERROR): +//' | tee -a resultados.txt
+          done
+          {
+            echo "## Supabase: pruebas de base de datos"
+            echo "**$(grep -c '^ok ' resultados.txt) pruebas pasaron, $(grep -c 'FALLA' resultados.txt) fallaron**"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: P14 antes y después (lectura global de la supervisora, con rollback)
+        env:
+          DB_URL: postgresql://postgres:postgres@127.0.0.1:54322/postgres
+        run: |
+          set -o pipefail
+          psql "$DB_URL" -X -q -v ON_ERROR_STOP=1 -o /dev/null -f supabase/pruebas-extra/p14_supervisora_lectura.sql 2>&1 \
+            | sed -E 's/^psql:[^ ]+ (NOTICE|ERROR): +//' | tee p14.txt
+          echo "**P14 (migración): $(grep -c '^ok ' p14.txt) comprobaciones**" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: P15 antes y después (cierre de caja solo por supervisora o dueño, con rollback)
+        env:
+          DB_URL: postgresql://postgres:postgres@127.0.0.1:54322/postgres
+        run: |
+          set -o pipefail
+          psql "$DB_URL" -X -q -v ON_ERROR_STOP=1 -o /dev/null -f supabase/pruebas-extra/p15_cierre_caja.sql 2>&1 \
+            | sed -E 's/^psql:[^ ]+ (NOTICE|ERROR): +//' | tee p15.txt
+          echo "**P15 (migración): $(grep -c '^ok ' p15.txt) comprobaciones**" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: P16 antes y después (is_staff e is_owner sin NULL, con rollback)
+        env:
+          DB_URL: postgresql://postgres:postgres@127.0.0.1:54322/postgres
+        run: |
+          set -o pipefail
+          psql "$DB_URL" -X -q -v ON_ERROR_STOP=1 -o /dev/null -f supabase/pruebas-extra/p16_roles_sin_nulos.sql 2>&1 \
+            | sed -E 's/^psql:[^ ]+ (NOTICE|ERROR): +//' | tee p16.txt
+          echo "**P16 (migración): $(grep -c '^ok ' p16.txt) comprobaciones**" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: P17 antes y después (retiros y gastos en revisión, con rollback)
+        env:
+          DB_URL: postgresql://postgres:postgres@127.0.0.1:54322/postgres
+        run: |
+          set -o pipefail
+          psql "$DB_URL" -X -q -v ON_ERROR_STOP=1 -o /dev/null -f supabase/pruebas-extra/p17_retiros_y_gastos.sql 2>&1 \
+            | sed -E 's/^psql:[^ ]+ (NOTICE|ERROR): +//' | tee p17.txt
+          echo "**P17 (migración): $(grep -c '^ok ' p17.txt) comprobaciones**" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: P18 antes y después (conciliación de pagos electrónicos, con rollback)
+        env:
+          DB_URL: postgresql://postgres:postgres@127.0.0.1:54322/postgres
+        run: |
+          set -o pipefail
+          psql "$DB_URL" -X -q -v ON_ERROR_STOP=1 -o /dev/null -f supabase/pruebas-extra/p18_conciliacion_pagos.sql 2>&1 \
+            | sed -E 's/^psql:[^ ]+ (NOTICE|ERROR): +//' | tee p18.txt
+          echo "**P18 (migración): $(grep -c '^ok ' p18.txt) comprobaciones**" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: P19 antes y después (ejecución de retiros, arqueo y bloqueo de cobros, con rollback)
+        env:
+          DB_URL: postgresql://postgres:postgres@127.0.0.1:54322/postgres
+        run: |
+          set -o pipefail
+          psql "$DB_URL" -X -q -v ON_ERROR_STOP=1 -o /dev/null -f supabase/pruebas-extra/p19_ejecucion_y_bloqueos.sql 2>&1 \
+            | sed -E 's/^psql:[^ ]+ (NOTICE|ERROR): +//' | tee p19.txt
+          echo "**P19 (migración): $(grep -c '^ok ' p19.txt) comprobaciones**" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: P20 antes y después (bloqueo de cobros con pago recibido, con rollback)
+        env:
+          DB_URL: postgresql://postgres:postgres@127.0.0.1:54322/postgres
+        run: |
+          set -o pipefail
+          # Revierte P20 dentro de su transacción, muestra el defecto con P19 sola, reaplica y termina en ROLLBACK.
+          psql "$DB_URL" -X -q -v ON_ERROR_STOP=1 -o /dev/null -f supabase/pruebas-extra/p20_bloqueo_cobro_recibido.sql 2>&1 \
+            | sed -E 's/^psql:[^ ]+ (NOTICE|ERROR): +//' | tee p20.txt
+          echo "**P20 (migración): $(grep -c '^ok [0-9]' p20.txt) comprobaciones**" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: P21 antes y después (autorizaciones de punta a punta y reporte de cierre, con rollback)
+        env:
+          DB_URL: postgresql://postgres:postgres@127.0.0.1:54322/postgres
+        run: |
+          set -o pipefail
+          psql "$DB_URL" -X -q -v ON_ERROR_STOP=1 -o /dev/null -f supabase/pruebas-extra/p21_autorizaciones_y_cierre.sql 2>&1 \
+            | sed -E 's/^psql:[^ ]+ (NOTICE|ERROR): +//' | tee p21.txt
+          echo "**P21 (migración): $(grep -c '^ok [0-9]' p21.txt) comprobaciones**" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: P22 antes y después (evaluación de desempeño y bonos, con rollback)
+        env:
+          DB_URL: postgresql://postgres:postgres@127.0.0.1:54322/postgres
+        run: |
+          set -o pipefail
+          psql "$DB_URL" -X -q -v ON_ERROR_STOP=1 -o /dev/null -f supabase/pruebas-extra/p22_evaluacion_y_bonos.sql 2>&1 \
+            | sed -E 's/^psql:[^ ]+ (NOTICE|ERROR): +//' | tee p22.txt
+          echo "**P22 (migración): $(grep -c '^ok [0-9]' p22.txt) comprobaciones**" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Huella del esquema (debe ser la misma que la del sistema original)
+        env:
+          DB_URL: postgresql://postgres:postgres@127.0.0.1:54322/postgres
+        run: |
+          huella=$(psql "$DB_URL" -X -At -f supabase/local/huella_funciones.sql)
+          esperada="71|4d74900e1398985ef3e871b11d62dda7"
+          echo "**Huella de funciones: $huella (esperada $esperada)**" >> "$GITHUB_STEP_SUMMARY"
+          [ "$huella" = "$esperada" ] || echo "::warning::La huella cambió: normal si este cliente ya tiene migraciones propias."
+
+      - name: P20 con cobros simultáneos (dos sesiones, datos PRUEBA en la base desechable de la CI)
+        env:
+          DB_URL: postgresql://postgres:postgres@127.0.0.1:54322/postgres
+        run: |
+          set -o pipefail
+          # Va al final: deja perfiles y estadías PRUEBA confirmados y las pruebas 01 a 05 cuentan filas.
+          supabase/pruebas-extra/p20_concurrencia.sh 2>&1 | tee p20c.txt
+          echo "**P20 concurrencia: $(grep -c '^ok c' p20c.txt) de 4**" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Lint del esquema (avisos de seguridad de Supabase)
+        if: always()
+        run: supabase db lint --level warning || true
+
+      - name: Detener
+        if: always()
+        run: supabase stop --no-backup

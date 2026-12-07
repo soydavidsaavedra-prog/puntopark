@@ -1,0 +1,11 @@
+-- Huella del esquema por categoría (columnas, restricciones, índices, políticas, disparadores,
+-- RLS y permisos). Solo lectura: sirve para comparar DEV, producción y una base local.
+select k, count(*) n, md5(string_agg(regexp_replace(v,'\s+',' ','g'), E'\n' order by regexp_replace(v,'\s+',' ','g') collate "C")) h from (select 'col' k, table_schema||'.'||table_name||'.'||column_name||' '||data_type||' '||is_nullable||' '||coalesce(column_default,'') v from information_schema.columns where table_schema in ('public','app')
+union all select 'con', conrelid::regclass::text||' '||conname||' '||pg_get_constraintdef(oid) from pg_constraint where connamespace in ('public'::regnamespace,'app'::regnamespace)
+union all select 'idx', schemaname||'.'||indexname||' '||indexdef from pg_indexes where schemaname in ('public','app')
+union all select 'pol', schemaname||'.'||tablename||' '||policyname||' '||cmd||' '||array_to_string(roles,',')||' '||coalesce(qual,'')||' '||coalesce(with_check,'') from pg_policies where schemaname in ('public','app')
+union all select 'trg', tgrelid::regclass::text||' '||tgname||' '||pg_get_triggerdef(oid) from pg_trigger where not tgisinternal and tgrelid::regclass::text not like 'auth.%' and tgrelid::regclass::text not like 'storage.%' and tgrelid::regclass::text not like 'realtime.%' and tgrelid::regclass::text not like 'supabase_%'
+union all select 'rls', n.nspname||'.'||c.relname||' '||c.relrowsecurity||' '||c.relforcerowsecurity from pg_class c join pg_namespace n on n.oid=c.relnamespace where n.nspname in ('public','app') and c.relkind in ('r','v')
+union all select 'tgr', table_schema||'.'||table_name||' '||grantee||' '||privilege_type from information_schema.role_table_grants where table_schema in ('public','app') and grantee in ('anon','authenticated')
+union all select 'cgr', table_schema||'.'||table_name||'.'||column_name||' '||grantee||' '||privilege_type from information_schema.column_privileges where table_schema in ('public','app') and grantee in ('anon','authenticated')
+union all select 'fgr', p.oid::regprocedure::text||' '||coalesce(array_to_string(array(select (aclexplode(p.proacl)).grantee::regrole::text||'='||(aclexplode(p.proacl)).privilege_type ),','),'-') from pg_proc p join pg_namespace n on n.oid=p.pronamespace where n.nspname in ('public','app') and p.prokind='f') x group by k order by k;

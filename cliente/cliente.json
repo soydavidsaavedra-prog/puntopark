@@ -1,0 +1,40 @@
+{
+  "_ayuda": "Configuración de ESTE cliente. Cambiar aquí y luego correr: python3 tools/cliente/aplicar.py. Ver LEEME.md.",
+
+  "nombre": "MI ESTACIONAMIENTO",
+  "nombreCorto": "Estacionamiento",
+  "slug": "mi-estacionamiento",
+
+  "android": {
+    "applicationId": "cl.dsstudio.miestacionamiento",
+    "versionName": "1.0.0",
+    "versionCode": 1
+  },
+
+  "colores": {
+    "primario": "#1E3A72",
+    "oscuro": "#19233E"
+  },
+
+  "supabase": {
+    "url": "",
+    "publishableKey": ""
+  },
+
+  "dueno": {
+    "correo": "dueno@ejemplo.cl",
+    "nombre": "Nombre del dueño"
+  },
+
+  "tarifas": {
+    "bloqueMinutos": 30,
+    "general": 900,
+    "camion": 1500,
+    "diario": 4000
+  },
+
+  "mediosPago": [
+    { "nombre": "Efectivo", "tipo": "EFECTIVO" },
+    { "nombre": "Tarjeta", "tipo": "ELECTRONICO" }
+  ]
+}

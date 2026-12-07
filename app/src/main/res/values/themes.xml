@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Tema mínimo de la ventana; los colores reales los define Compose (Material 3). -->
+    <style name="Theme.Estacionamiento" parent="android:Theme.Material.Light.NoActionBar">
+        <item name="android:statusBarColor">@color/marca_primario</item>
+    </style>
+</resources>

@@ -1,0 +1,7 @@
+/* Generado por tools/cliente/aplicar.py desde cliente/cliente.json. No editar a mano. */
+/* Colores de marca (los mismos que la app). El resto de colores está en globals.css. */
+@theme {
+  --color-brand: #1e3a72;
+  --color-brand-dark: #19233e;
+  --color-brand-tint: #dde1ea;
+}

@@ -1,0 +1,25 @@
+@import "tailwindcss";
+
+/* Los colores de marca (brand, brand-dark, brand-tint) están en marca.css, generado desde
+   cliente/cliente.json por tools/cliente/aplicar.py. Aquí van los neutros y de estado. */
+@import "./marca.css";
+
+@theme {
+  --color-page: #f4f6fa;
+  --color-surface-alt: #ebeff6;
+  --color-line: #c3cad8;
+  --color-line-soft: #e0e4ec;
+  --color-ink: #151a24;
+  --color-ink-soft: #4a5263;
+  --color-ok: #1f6b45;
+  --color-ok-bg: #d6efe1;
+  --color-warn: #8a5a00;
+  --color-warn-bg: #fce8c3;
+  --color-bad: #b3261e;
+  --color-bad-bg: #f9dedc;
+}
+
+body {
+  background: var(--color-page);
+  color: var(--color-ink);
+}
