@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!-- Generado por tools/cliente/aplicar.py desde cliente/cliente.json. No editar a mano. -->
 <resources>
-    <string name="app_name">Estacionamiento</string>
-    <color name="marca_primario">#FF1E3A72</color>
+    <string name="app_name">Punto Park</string>
+    <color name="marca_primario">#FF009640</color>
     <color name="ic_launcher_background">#FFFFFFFF</color>
 </resources>

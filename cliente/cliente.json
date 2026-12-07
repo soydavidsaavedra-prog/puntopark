@@ -1,19 +1,19 @@
 {
   "_ayuda": "Configuración de ESTE cliente. Cambiar aquí y luego correr: python3 tools/cliente/aplicar.py. Ver LEEME.md.",
 
-  "nombre": "MI ESTACIONAMIENTO",
-  "nombreCorto": "Estacionamiento",
-  "slug": "mi-estacionamiento",
+  "nombre": "PUNTO PARK",
+  "nombreCorto": "Punto Park",
+  "slug": "punto-park",
 
   "android": {
-    "applicationId": "cl.dsstudio.miestacionamiento",
+    "applicationId": "cl.dsstudio.puntopark",
     "versionName": "1.0.0",
     "versionCode": 1
   },
 
   "colores": {
-    "primario": "#1E3A72",
-    "oscuro": "#19233E"
+    "primario": "#009640",
+    "oscuro": "#0B3D22"
   },
 
   "supabase": {
@@ -27,14 +27,14 @@
   },
 
   "tarifas": {
-    "bloqueMinutos": 30,
-    "general": 900,
+    "bloqueMinutos": 20,
+    "general": 500,
     "camion": 1500,
     "diario": 4000
   },
 
   "mediosPago": [
     { "nombre": "Efectivo", "tipo": "EFECTIVO" },
-    { "nombre": "Tarjeta", "tipo": "ELECTRONICO" }
+    { "nombre": "Débito", "tipo": "ELECTRONICO" }
   ]
 }

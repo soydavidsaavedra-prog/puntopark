@@ -35,7 +35,7 @@ end $plantilla$;
 
 insert into public.payment_method (name, kind, sort_order) values
     ('Efectivo', 'CASH', 1),
-    ('Tarjeta', 'ELECTRONIC', 2)
+    ('Débito', 'ELECTRONIC', 2)
 on conflict (name) do nothing;
 
 select p.display_name as "dueño creado", u.email as correo, p.role as rol, p.active as activo,
