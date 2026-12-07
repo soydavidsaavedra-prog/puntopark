@@ -142,6 +142,15 @@ describe("instantánea de tarifa", () => {
     expect(quickModeLabel(s.quickMode)).toBe("Sin modalidad");
     expect(describeSnapshot(s, (n) => `$${n}`)).toBe("$4000 cada 24 h");
   });
+  it("muestra los tramos de la tarifa", () => {
+    const s = parseSnapshot("v=1;name=General;mode=PER_BLOCK;price=500;unit=20;frac=20;tr=20%3D500%2C+40%3D800%2C+60%3D1500")!;
+    expect(s.tiers).toEqual([
+      { upToMinutes: 20, priceClp: 500 },
+      { upToMinutes: 40, priceClp: 800 },
+      { upToMinutes: 60, priceClp: 1500 },
+    ]);
+    expect(describeSnapshot(s, (n) => `$${n}`)).toBe("hasta 20 min $500, hasta 40 min $800, hasta 60 min $1500, luego $500 cada 20 min");
+  });
   it("ignora formatos desconocidos", () => {
     expect(parseSnapshot("v=2;name=X")).toBeNull();
     expect(parseSnapshot("")).toBeNull();

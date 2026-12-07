@@ -88,6 +88,11 @@ data class TariffEntity(
      * Solo existe en el teléfono: la configuración del servidor no la trae ni la cambia.
      */
     val quickMode: TariffQuickMode? = null,
+    /**
+     * v10: tramos iniciales («20=500, 40=800, 60=1500»: hasta minutos = precio total);
+     * null = tarifa sin tramos. Ver [com.estacionamiento.domain.tariff.TariffTier].
+     */
+    val tiers: String? = null,
 )
 
 @Entity(tableName = "payment_method", indices = [Index(value = ["name"], unique = true), Index(value = ["remoteUuid"], unique = true)])

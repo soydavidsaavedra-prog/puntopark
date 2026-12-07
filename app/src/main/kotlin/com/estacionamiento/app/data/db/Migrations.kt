@@ -271,8 +271,19 @@ object Migrations {
         }
     }
 
+    /**
+     * v9 → v10: tramos de tarifa (p. ej. 0-20 min $500, 21-40 min $800). Solo agrega una
+     * columna vacía: las tarifas existentes quedan sin tramos y cobran igual que antes.
+     */
+    val MIGRATION_9_10 = object : Migration(9, 10) {
+        override fun migrate(db: SupportSQLiteDatabase) {
+            db.execSQL("ALTER TABLE `tariff` ADD COLUMN `tiers` TEXT")
+        }
+    }
+
     val ALL: Array<Migration> = arrayOf(
         MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8, MIGRATION_8_9,
+        MIGRATION_9_10,
     )
 
     const val DEVICE_ID_KEY = "device_id"

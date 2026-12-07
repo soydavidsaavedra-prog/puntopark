@@ -17,6 +17,7 @@ import com.estacionamiento.app.ui.components.StatusChip
 import com.estacionamiento.app.ui.components.StatusKind
 import com.estacionamiento.app.ui.theme.Dimens
 import com.estacionamiento.app.ui.theme.AppIcons
+import com.estacionamiento.domain.cliente.Cliente
 import com.estacionamiento.domain.tariff.ChargeBreakdown
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -432,12 +433,22 @@ private fun CreatedTicket(stay: StayEntity, onNew: () -> Unit, onOpen: () -> Uni
     OutlinedButton(onClick = onBack, modifier = Modifier.fillMaxWidth().height(Dimens.fieldMinHeight)) { Text("Volver al panel") }
 }
 
-/** Modalidades del día a día. «Cliente exclusivo» está en «Más opciones de tarifa». */
-internal val QUICK_MODES = listOf(
+/**
+ * Modalidades del día a día. «Cliente exclusivo» está en «Más opciones de tarifa».
+ * Camión y Ticket diario solo aparecen si el cliente los usa (`cliente/cliente.json`).
+ */
+internal val ALL_QUICK_MODES = listOf(
     ChoiceOption(EntryMode.NORMAL, "General", AppIcons.Car),
     ChoiceOption(EntryMode.TRUCK, "Camión", AppIcons.Truck),
     ChoiceOption(EntryMode.DAILY, "Ticket diario", AppIcons.Calendar),
 )
+internal val QUICK_MODES = ALL_QUICK_MODES.filter {
+    when (it.value) {
+        EntryMode.TRUCK -> Cliente.USA_CAMION
+        EntryMode.DAILY -> Cliente.USA_DIARIO
+        else -> true
+    }
+}
 
 /**
  * Selector de modalidad, una línea con lo que se cobrará y el acceso a más opciones.
@@ -451,9 +462,10 @@ internal fun EntryModeSection(
     modeError: String?,
     moreOpen: Boolean,
     onToggleMore: (() -> Unit)?,
+    options: List<ChoiceOption<EntryMode>> = QUICK_MODES,
 ) {
     SectionTitle("Modalidad")
-    ChoiceSelector(QUICK_MODES, selected = mode.takeIf { it != EntryMode.EXCLUSIVE }, onSelect = onMode)
+    ChoiceSelector(options, selected = mode.takeIf { it != EntryMode.EXCLUSIVE }, onSelect = onMode)
     when {
         modeError != null -> MessageCard("No disponible: $modeError", isError = true)
         summary != null -> Text(

@@ -15,6 +15,8 @@ export interface TariffSnapshot {
   graceMode: string | null;
   quickMode: QuickMode | null;
   vehicleTypeName: string | null;
+  /** Tramos (hasta minutos, precio total); vacío = tarifa sin tramos. */
+  tiers: { upToMinutes: number; priceClp: number }[];
 }
 
 export const QUICK_MODE_LABEL: Record<QuickMode, string> = {
@@ -48,6 +50,18 @@ function int(value: string | undefined): number | null {
   return Number.isInteger(n) ? n : null;
 }
 
+/** «20=500, 40=800» → tramos; un texto ilegible se ignora (solo se usa para mostrar). */
+function parseTiers(text: string | undefined): TariffSnapshot["tiers"] {
+  if (!text) return [];
+  const out: TariffSnapshot["tiers"] = [];
+  for (const part of text.split(",")) {
+    const [m, p] = part.split(/[=:]/).map((x) => int(x?.trim()));
+    if (m === null || m === undefined || p === null || p === undefined) return [];
+    out.push({ upToMinutes: m, priceClp: p });
+  }
+  return out;
+}
+
 /** null si el texto no es una instantánea v1 legible. */
 export function parseSnapshot(text: string | null | undefined): TariffSnapshot | null {
   if (!text) return null;
@@ -68,6 +82,7 @@ export function parseSnapshot(text: string | null | undefined): TariffSnapshot |
     graceMode: map.get("graceMode") || null,
     quickMode: qm === "GENERAL" || qm === "TRUCK" || qm === "DAILY" ? qm : null,
     vehicleTypeName: map.get("vtName") || null,
+    tiers: parseTiers(map.get("tr")),
   };
 }
 
@@ -76,7 +91,8 @@ export function describeSnapshot(s: TariffSnapshot, formatClp: (n: number) => st
   if (s.priceClp === null) return s.name;
   if (s.mode === "PER_BLOCK" && s.unitMinutes) {
     const unit = s.unitMinutes % 1440 === 0 ? `${s.unitMinutes / 1440 === 1 ? "24 h" : `${s.unitMinutes / 60} h`}` : `${s.unitMinutes} min`;
-    return `${formatClp(s.priceClp)} cada ${unit}`;
+    const tiers = s.tiers.map((t) => `hasta ${t.upToMinutes} min ${formatClp(t.priceClp)}`).join(", ");
+    return tiers ? `${tiers}, luego ${formatClp(s.priceClp)} cada ${unit}` : `${formatClp(s.priceClp)} cada ${unit}`;
   }
   if (s.mode === "PER_MINUTE") return `${formatClp(s.priceClp)} por minuto`;
   if (s.mode === "FLAT") return `${formatClp(s.priceClp)} fijo`;

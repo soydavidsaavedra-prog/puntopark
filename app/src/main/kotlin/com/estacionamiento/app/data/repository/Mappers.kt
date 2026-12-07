@@ -7,6 +7,7 @@ import com.estacionamiento.core.Money
 import com.estacionamiento.core.err
 import com.estacionamiento.domain.tariff.InvalidStayTimesException
 import com.estacionamiento.domain.tariff.TariffParams
+import com.estacionamiento.domain.tariff.TariffTier
 
 fun TariffEntity.toParams() = TariffParams(
     tariffId = id,
@@ -26,6 +27,7 @@ fun TariffEntity.toParams() = TariffParams(
     minAmount = minAmountMinor?.let(::Money),
     vehicleTypeId = vehicleTypeId,
     quickMode = quickMode,
+    tiers = TariffTier.parse(tiers) ?: emptyList(),
 )
 
 /** Convierte excepciones inesperadas en errores de almacenamiento sin perder el detalle técnico. */

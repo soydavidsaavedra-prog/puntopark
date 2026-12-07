@@ -19,6 +19,7 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.isSelectable
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.unit.dp
+import com.estacionamiento.app.feature.entry.ALL_QUICK_MODES
 import com.estacionamiento.app.feature.entry.EntryModeSection
 import com.estacionamiento.app.ui.theme.EstacionamientoTheme
 import com.estacionamiento.domain.pricing.EntryMode
@@ -44,7 +45,7 @@ class EntryLayoutTest {
     private fun show(mode: EntryMode = EntryMode.NORMAL, error: String? = null, onMode: (EntryMode) -> Unit = {}) = rule.setContent {
         EstacionamientoTheme {
             Column(Modifier.width(328.dp)) {
-                EntryModeSection(mode, onMode, summary.takeIf { error == null }, error, moreOpen = false, onToggleMore = {})
+                EntryModeSection(mode, onMode, summary.takeIf { error == null }, error, moreOpen = false, onToggleMore = {}, options = ALL_QUICK_MODES)
             }
         }
     }

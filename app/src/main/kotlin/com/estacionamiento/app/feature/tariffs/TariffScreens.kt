@@ -59,6 +59,7 @@ import com.estacionamiento.domain.tariff.DailyTicket
 import com.estacionamiento.domain.tariff.DurationFormat
 import com.estacionamiento.domain.tariff.TariffCalculator
 import com.estacionamiento.domain.tariff.TariffParams
+import com.estacionamiento.domain.tariff.TariffTier
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 
@@ -115,10 +116,9 @@ fun TariffListScreen(
     if (confirmSeed) {
         ConfirmDialog(
             title = "¿Cargar tarifas confirmadas?",
-            text = "Se crean solo las que falten: General ${currency.format(ConfirmedDefaults.GENERAL.unitPrice)} y " +
-                "Camión ${currency.format(ConfirmedDefaults.TRUCK.unitPrice)} por bloque de ${ConfirmedDefaults.GENERAL.unitMinutes} minutos (cortesía 0), y " +
-                "Ticket diario ${currency.format(ConfirmedDefaults.DAILY.unitPrice)} por las primeras 24 h; " +
-                "métodos ${ConfirmedDefaults.METHODS.joinToString(" y ") { it.first }}. " +
+            text = "Se crean solo las que falten: " +
+                ConfirmedDefaults.BASES.joinToString("; ") { "${it.name} ${ChargeBreakdown.describeTariff(it, currency)}" } +
+                "; métodos ${ConfirmedDefaults.METHODS.joinToString(" y ") { it.first }}. " +
                 "No se modifica ninguna tarifa ni método existente. Después puedes editarlas.",
             confirmLabel = "Cargar",
             onConfirm = {
@@ -184,6 +184,8 @@ class TariffEditViewModel(
     var rounding by mutableStateOf(AmountRounding.UP)
     var initialAmount by mutableStateOf("")
     var minAmount by mutableStateOf("")
+    /** Tramos como «20=500, 40=800, 60=1500» (hasta minutos = precio total); vacío = sin tramos. */
+    var tiers by mutableStateOf("")
     /** null = para cualquier vehículo (se elige a mano al registrar). */
     var vehicleTypeId by mutableStateOf<Long?>(null)
     /** Botón del ingreso al que corresponde (General, Camión, Ticket diario); null = se elige a mano. */
@@ -207,6 +209,7 @@ class TariffEditViewModel(
                 initialAmount = if (t.initialAmountMinor > 0) currency.toInput(t.initialAmountMinor) else ""
                 minAmount = t.minAmountMinor?.let(currency::toInput).orEmpty(); vehicleTypeId = t.vehicleTypeId
                 quickMode = t.quickMode
+                tiers = t.tiers.orEmpty()
             }
             loaded = true
         }
@@ -233,13 +236,16 @@ class TariffEditViewModel(
         val step = if (roundingStep.isBlank()) 1L else currency.parse(roundingStep)?.minor ?: return null to "Redondeo no válido"
         val initial = if (initialAmount.isBlank()) Money.ZERO else currency.parse(initialAmount) ?: return null to "Cargo inicial no válido"
         val min = if (minAmount.isBlank()) null else currency.parse(minAmount) ?: return null to "Mínimo no válido"
+        val tierList = if (m == TariffMode.PER_BLOCK) {
+            TariffTier.parse(tiers) ?: return null to "Tramos no válidos: escríbelos como 20=500, 40=800, 60=1500"
+        } else emptyList()
         val params = TariffParams(
             tariffId = tariffId ?: 0, version = version, name = name.trim(), mode = m, unitPrice = p,
             unitMinutes = unit, fractionMinutes = frac, graceMinutes = grace, graceMode = graceMode,
             maxAmount = max, maxWindowMinutes = if (max != null && maxPer24h) 1440 else null,
             roundingStep = if (step <= 0) 1 else step, rounding = rounding,
             initialAmount = if (m == TariffMode.FLAT) Money.ZERO else initial, minAmount = min, vehicleTypeId = vehicleTypeId,
-            quickMode = quickMode,
+            quickMode = quickMode, tiers = tierList,
         )
         return params.validationError()?.let { null to it } ?: (params to null)
     }
@@ -293,6 +299,14 @@ fun TariffEditScreen(tariffId: Long?, currency: CurrencySpec, onDone: () -> Unit
             if (mode == TariffMode.PER_BLOCK) {
                 NumberField(vm.unitMinutes, { vm.unitMinutes = it }, "Duración del bloque (minutos)", "p. ej. 60")
                 NumberField(vm.fractionMinutes, { vm.fractionMinutes = it }, "Fracción de cobro (minutos)", "El bloque debe ser múltiplo de la fracción. Vacío = bloque completo")
+                OutlinedTextField(
+                    vm.tiers, { vm.tiers = it.take(200) },
+                    label = { Text("Tramos (opcional)") },
+                    supportingText = {
+                        Text("Hasta minutos = precio total, separados por coma. Ej.: 20=500, 40=800, 60=1500. Pasado el último tramo se suma el precio por bloque. Vacío = sin tramos.")
+                    },
+                    modifier = Modifier.fillMaxWidth(),
+                )
             }
             NumberField(vm.graceMinutes, { vm.graceMinutes = it }, "Cortesía (minutos)", "0 = sin cortesía")
             if ((vm.graceMinutes.toIntOrNull() ?: 0) > 0) {

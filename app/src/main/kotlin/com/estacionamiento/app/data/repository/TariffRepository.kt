@@ -17,6 +17,7 @@ import com.estacionamiento.domain.pricing.TariffRules
 import com.estacionamiento.domain.pricing.Validity
 import com.estacionamiento.domain.tariff.TariffParams
 import com.estacionamiento.domain.tariff.TariffSnapshotCodec
+import com.estacionamiento.domain.tariff.TariffTier
 import kotlinx.coroutines.flow.Flow
 
 /**
@@ -64,6 +65,7 @@ class TariffRepository(private val db: AppDatabase, private val time: TimeSource
                             createdAt = now, updatedAt = now,
                             vehicleTypeId = params.vehicleTypeId, initialAmountMinor = params.initialAmount.minor,
                             minAmountMinor = params.minAmount?.minor, quickMode = params.quickMode,
+                            tiers = TariffTier.format(params.tiers).ifEmpty { null },
                         )
                     )
                     recordVersion(dao.getById(id)!!, now)
@@ -81,6 +83,7 @@ class TariffRepository(private val db: AppDatabase, private val time: TimeSource
                         validFrom = from, validTo = to,
                         vehicleTypeId = params.vehicleTypeId, initialAmountMinor = params.initialAmount.minor,
                         minAmountMinor = params.minAmount?.minor, quickMode = params.quickMode,
+                            tiers = TariffTier.format(params.tiers).ifEmpty { null },
                     )
                     dao.update(updated)
                     recordVersion(updated, now)

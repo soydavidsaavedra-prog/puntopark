@@ -54,7 +54,7 @@ abstract class AppDatabase : RoomDatabase() {
         const val NAME = "estacionamiento.db"
 
         /** Versión del esquema; la restauración de copias la usa para aceptar o migrar. */
-        const val VERSION = 9
+        const val VERSION = 10
 
         fun build(context: Context, name: String? = NAME): AppDatabase {
             val builder = if (name == null) {

@@ -24,7 +24,7 @@ Tiempo aproximado: 1 a 2 horas la primera vez, con los datos del cliente a mano.
 | Símbolo cuadrado (ícono), PNG transparente, ideal 1024×1024 | — | `cliente/isologo.png` |
 | 2 colores: principal y uno oscuro (cabecera del panel) | `#0B6E4F`, `#08261C` | `colores` |
 | Correo y nombre del dueño | `dueno@empresa.cl` | `dueno` |
-| Tarifas: minutos por bloque, precio general, camión y ticket diario | 30, 900, 1500, 4000 | `tarifas` |
+| Tarifas: minutos por bloque, precio general, tramos iniciales (opcional), camión y ticket diario (`null` si no se usan) | 30, 900, `[{"hasta": 20, "precio": 500}]`, 1500, 4000 | `tarifas` |
 | Medios de pago (siempre uno de efectivo) | Efectivo, Tarjeta | `mediosPago` |
 
 Si el cliente no tiene el símbolo cuadrado, se puede recortar del logo. Los colores tienen
@@ -170,8 +170,8 @@ Desde ahí, cada cambio que se suba a `main` actualiza el panel solo (no gasta m
    verificar.
 3. **Primera apertura de la app:** seguir la configuración inicial. Entrar con la cuenta
    del dueño.
-4. **Menú → Tarifas → Cargar tarifas confirmadas:** crea General, Camión y Ticket diario con
-   los precios de `cliente.json`, y los medios de pago. Se pueden editar después.
+4. **Menú → Tarifas → Cargar tarifas confirmadas:** crea General (con sus tramos), y Camión y
+   Ticket diario si el cliente los usa, con los precios de `cliente.json`, y los medios de pago. Se pueden editar después.
 5. **Menú → Tickets e impresora:** emparejar la impresora térmica y probar.
 6. **Equipo (supervisora y empleados):** para cada persona,
    1. Supabase → Authentication → Users → Add user → Create new user (correo, contraseña,
