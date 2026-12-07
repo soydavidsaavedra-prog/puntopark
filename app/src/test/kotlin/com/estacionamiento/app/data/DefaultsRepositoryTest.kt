@@ -62,23 +62,29 @@ class DefaultsRepositoryTest {
     private fun <T> ok(r: AppResult<T>): T = (r as AppResult.Ok).value
 
     @Test
-    fun loadingTwiceCreatesThreeTariffsAndTheMethodsOnce() = runTest {
+    fun loadingTwiceCreatesTheClientTariffsAndTheMethodsOnce() = runTest {
         val first = ok(defaults.loadConfirmed())
         assertTrue(first.ran)
-        assertEquals(listOf("General", "Camión", "Ticket diario"), first.createdTariffs)
+        assertEquals(ConfirmedDefaults.BASES.map { it.name }, first.createdTariffs)
         assertEquals(Cliente.MEDIOS_PAGO.map { it.first }, first.createdMethods)
         assertTrue(defaults.loaded.first())
 
         val second = ok(defaults.loadConfirmed())
         assertFalse(second.ran)
-        assertEquals(3, db.tariffDao().getAll().size)
+        assertEquals(ConfirmedDefaults.BASES.size, db.tariffDao().getAll().size)
         assertEquals(Cliente.MEDIOS_PAGO.size, db.paymentMethodDao().getAll().size)
 
         val byMode = db.tariffDao().getAll().associateBy { it.quickMode }
         assertEquals(Cliente.PRECIO_GENERAL, byMode[TariffQuickMode.GENERAL]!!.unitPriceMinor)
-        assertEquals(Cliente.PRECIO_CAMION, byMode[TariffQuickMode.TRUCK]!!.unitPriceMinor)
-        assertEquals(db.vehicleTypeDao().getByName("Camión")!!.id, byMode[TariffQuickMode.TRUCK]!!.vehicleTypeId)
-        assertEquals(Cliente.PRECIO_DIARIO, byMode[TariffQuickMode.DAILY]!!.unitPriceMinor)
+        assertEquals(ConfirmedDefaults.GENERAL.tiers, byMode[TariffQuickMode.GENERAL]!!.toParams().tiers)
+        if (Cliente.USA_CAMION) {
+            assertEquals(Cliente.PRECIO_CAMION, byMode[TariffQuickMode.TRUCK]!!.unitPriceMinor)
+            assertEquals(db.vehicleTypeDao().getByName("Camión")!!.id, byMode[TariffQuickMode.TRUCK]!!.vehicleTypeId)
+        } else {
+            assertNull(byMode[TariffQuickMode.TRUCK])
+        }
+        if (Cliente.USA_DIARIO) assertEquals(Cliente.PRECIO_DIARIO, byMode[TariffQuickMode.DAILY]!!.unitPriceMinor)
+        else assertNull(byMode[TariffQuickMode.DAILY])
         for ((name, kind) in Cliente.MEDIOS_PAGO) assertEquals(kind, db.paymentMethodDao().getByName(name)!!.kind)
     }
 
@@ -93,7 +99,7 @@ class DefaultsRepositoryTest {
         val after = db.tariffDao().getById(general.id)!!
         assertEquals(1000L, after.unitPriceMinor)
         assertEquals(5, after.graceMinutes)
-        assertEquals(3, db.tariffDao().getAll().size)
+        assertEquals(ConfirmedDefaults.BASES.size, db.tariffDao().getAll().size)
     }
 
     @Test
@@ -103,9 +109,9 @@ class DefaultsRepositoryTest {
         val cashId = ok(methods.add(cashName.lowercase(), PaymentMethodKind.UNSPECIFIED))
         ok(tariffs.save(null, ConfirmedDefaults.DAILY.copy(name = "Diario de la casa", unitPrice = Money(3500))))
         val r = ok(defaults.loadConfirmed())
-        assertEquals(listOf("General", "Camión"), r.createdTariffs)
+        assertEquals(listOfNotNull("General", "Camión".takeIf { Cliente.USA_CAMION }), r.createdTariffs)
         assertEquals(Cliente.MEDIOS_PAGO.map { it.first } - cashName, r.createdMethods)
-        assertEquals(2, r.skipped.size)
+        assertEquals(if (Cliente.USA_DIARIO) 2 else 1, r.skipped.size)
         // El método existente conserva su nombre y su clase; el diario, su precio.
         val cash = db.paymentMethodDao().getById(cashId)!!
         assertEquals(cashName.lowercase(), cash.name)

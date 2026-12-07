@@ -42,6 +42,13 @@ data class TariffParams(
     val vehicleTypeName: String? = null,
     /** Modalidad rápida (General, Camión o Ticket diario); null = tarifa que se elige a mano. */
     val quickMode: TariffQuickMode? = null,
+    /**
+     * Tramos iniciales (solo en PER_BLOCK), ordenados por [TariffTier.upToMinutes]. Si hay
+     * tramos, una estancia de hasta el último tramo paga el precio del primer tramo que la
+     * cubre; después se suma el precio por bloque por el tiempo que pasa del último tramo.
+     * Vacío = tarifa por bloques normal.
+     */
+    val tiers: List<TariffTier> = emptyList(),
 ) {
     /** Devuelve el primer problema de configuración, o null si es válida. */
     fun validationError(): String? = when {
@@ -63,7 +70,47 @@ data class TariffParams(
         minAmount != null && maxAmount != null && minAmount > maxAmount -> "El mínimo no puede superar el máximo"
         quickMode == TariffQuickMode.GENERAL && vehicleTypeId != null -> "La tarifa General es para cualquier vehículo"
         quickMode == TariffQuickMode.TRUCK && vehicleTypeId == null -> "La tarifa de Camión debe ir asociada al tipo de vehículo «Camión»"
+        quickMode == TariffQuickMode.DAILY && tiers.isNotEmpty() -> "El ticket diario no lleva tramos"
         quickMode == TariffQuickMode.DAILY -> DailyTicket.configError(this)
-        else -> null
+        else -> TariffTier.validationError(tiers, mode, maxWindowMinutes)
+    }
+}
+
+/** Un tramo: hasta [upToMinutes] minutos (inclusive) se cobra [price] en total. */
+data class TariffTier(val upToMinutes: Int, val price: Money) {
+    companion object {
+        const val MAX_TIERS = 12
+
+        fun validationError(tiers: List<TariffTier>, mode: TariffMode, maxWindowMinutes: Int?): String? {
+            if (tiers.isEmpty()) return null
+            if (mode != TariffMode.PER_BLOCK) return "Los tramos solo se usan en tarifas por bloques"
+            if (maxWindowMinutes != null) return "Una tarifa con tramos no lleva máximo por ventana"
+            if (tiers.size > MAX_TIERS) return "Máximo $MAX_TIERS tramos"
+            tiers.forEachIndexed { i, t ->
+                if (t.upToMinutes <= 0) return "Cada tramo debe durar más de 0 minutos"
+                if (t.price.isNegative) return "El precio de un tramo no puede ser negativo"
+                if (i > 0) {
+                    val prev = tiers[i - 1]
+                    if (t.upToMinutes <= prev.upToMinutes) return "Los tramos deben ir de menor a mayor tiempo"
+                    if (t.price < prev.price) return "Un tramo no puede costar menos que el anterior"
+                }
+            }
+            return null
+        }
+
+        /** «20=500, 40=800, 60=1500» → tramos. null si el texto no se entiende. Vacío → lista vacía. */
+        fun parse(text: String?): List<TariffTier>? {
+            if (text.isNullOrBlank()) return emptyList()
+            return text.split(',').map { part ->
+                val bits = part.split('=', ':').map { it.trim().replace(".", "").removePrefix("$").trim() }
+                if (bits.size != 2) return null
+                val minutes = bits[0].toIntOrNull() ?: return null
+                val price = bits[1].toLongOrNull() ?: return null
+                TariffTier(minutes, Money(price))
+            }
+        }
+
+        /** Texto que entiende [parse]; vacío si no hay tramos. */
+        fun format(tiers: List<TariffTier>): String = tiers.joinToString(", ") { "${it.upToMinutes}=${it.price.minor}" }
     }
 }

@@ -51,7 +51,9 @@ class InvalidStayTimesException(message: String) : IllegalArgumentException(mess
  *    duración (FREE_WITHIN_THEN_FULL) o la duración menos G (ALWAYS_DEDUCTED).
  * 3. Convenio de minutos gratis: se restan del tiempo cobrable.
  * 4. Fracciones: el tiempo cobrable se redondea hacia arriba a múltiplos de la
- *    fracción y se cobra proporcionalmente al precio de la unidad.
+ *    fracción y se cobra proporcionalmente al precio de la unidad. Con tramos
+ *    ([TariffParams.tiers]) se cobra el primer tramo que cubre el tiempo y, pasado
+ *    el último, su precio más las fracciones del tiempo restante.
  * 5. Cargo inicial (si hay): se suma una vez, dentro de la primera ventana.
  *    Máximo: por estancia, o por cada ventana de W minutos cobrables consecutivos.
  *    Mínimo (si hay): el importe tras el máximo no baja del mínimo.
@@ -115,6 +117,19 @@ object TariffCalculator {
                 if (restBilled > 0) parts += amountFor(params, restBilled)
                 parts[0] = parts[0].add(initial)
                 windows = parts
+            } else if (params.tiers.isNotEmpty()) {
+                // Tramos: precio del primer tramo que cubre el tiempo; pasado el último,
+                // su precio más los bloques por el tiempo restante.
+                val last = params.tiers.last()
+                val tier = params.tiers.firstOrNull { chargeable <= it.upToMinutes }
+                if (tier != null) {
+                    billed = tier.upToMinutes.toLong()
+                    windows = listOf(BigDecimal.valueOf(tier.price.minor).add(initial))
+                } else {
+                    val extra = billedMinutes(chargeable - last.upToMinutes, params.fractionMinutes)
+                    billed = last.upToMinutes + extra
+                    windows = listOf(BigDecimal.valueOf(last.price.minor).add(amountFor(params, extra)).add(initial))
+                }
             } else {
                 billed = billedMinutes(chargeable, params.fractionMinutes)
                 windows = listOf(amountFor(params, billed).add(initial))

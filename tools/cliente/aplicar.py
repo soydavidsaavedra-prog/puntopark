@@ -123,8 +123,26 @@ def leer_config() -> dict:
     r["duenoNombre"] = tomar(lambda: texto(d["nombre"], "dueno.nombre", 80))
     t = c.get("tarifas", {})
     r["bloque"] = tomar(lambda: entero(t["bloqueMinutos"], "tarifas.bloqueMinutos", 1, 1440))
-    for k in ("general", "camion", "diario"):
-        r[k] = tomar(lambda k=k: entero(t[k], f"tarifas.{k}", 0, 10_000_000))
+    r["general"] = tomar(lambda: entero(t["general"], "tarifas.general", 0, 10_000_000))
+    # Camión y ticket diario: null = este cliente no los usa (no se crean ni se muestran).
+    for k in ("camion", "diario"):
+        r[k] = tomar(lambda k=k: None if t.get(k, 0) is None else entero(t[k], f"tarifas.{k}", 0, 10_000_000))
+    # Tramos iniciales de la tarifa General (opcional): [{"hasta": 20, "precio": 500}, ...].
+    def tramos():
+        lista = t.get("tramos") or []
+        if not isinstance(lista, list) or len(lista) > 12:
+            raise Error("tarifas.tramos: lista de hasta 12 tramos {\"hasta\": minutos, \"precio\": pesos}")
+        salida = []
+        for i, x in enumerate(lista):
+            if not isinstance(x, dict):
+                raise Error(f"tarifas.tramos[{i}]: necesita hasta y precio")
+            hasta = entero(x.get("hasta"), f"tarifas.tramos[{i}].hasta", 1, 100_000)
+            precio = entero(x.get("precio"), f"tarifas.tramos[{i}].precio", 0, 10_000_000)
+            if salida and (hasta <= salida[-1][0] or precio < salida[-1][1]):
+                raise Error(f"tarifas.tramos[{i}]: cada tramo dura más y no cuesta menos que el anterior")
+            salida.append((hasta, precio))
+        return salida
+    r["tramos"] = tomar(tramos)
     medios = c.get("mediosPago")
     if not isinstance(medios, list) or not medios:
         errores.append("mediosPago: lista con al menos un medio")
@@ -201,8 +219,15 @@ object Cliente {{
     /** Tarifas que crea «Cargar tarifas iniciales» (pesos chilenos, sin decimales). */
     const val BLOQUE_MINUTOS = {c['bloque']}
     const val PRECIO_GENERAL = {c['general']}L
-    const val PRECIO_CAMION = {c['camion']}L
-    const val PRECIO_DIARIO = {c['diario']}L
+    const val PRECIO_CAMION = {c['camion'] or 0}L
+    const val PRECIO_DIARIO = {c['diario'] or 0}L
+
+    /** Modalidades que usa este cliente (las que no, no se crean ni aparecen al registrar un ingreso). */
+    const val USA_CAMION = {'false' if c['camion'] is None else 'true'}
+    const val USA_DIARIO = {'false' if c['diario'] is None else 'true'}
+
+    /** Tramos de la tarifa General: (hasta minutos, precio total). Vacío = solo bloques. */
+    val TRAMOS: List<Pair<Int, Long>> = listOf({", ".join(f"{h} to {p}L" for h, p in c['tramos'])})
 
     /** Medios de pago iniciales, en orden. */
     val MEDIOS_PAGO: List<Pair<String, PaymentMethodKind>> = listOf(

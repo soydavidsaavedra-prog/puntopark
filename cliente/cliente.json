@@ -29,8 +29,13 @@
   "tarifas": {
     "bloqueMinutos": 20,
     "general": 500,
-    "camion": 1500,
-    "diario": 4000
+    "tramos": [
+      { "hasta": 20, "precio": 500 },
+      { "hasta": 40, "precio": 800 },
+      { "hasta": 60, "precio": 1500 }
+    ],
+    "camion": null,
+    "diario": null
   },
 
   "mediosPago": [

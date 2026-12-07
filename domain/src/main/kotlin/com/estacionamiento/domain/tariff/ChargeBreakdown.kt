@@ -24,10 +24,15 @@ object DurationFormat {
 object ChargeBreakdown {
     fun describeTariff(p: TariffParams, currency: CurrencySpec): String = when (p.mode) {
         TariffMode.PER_MINUTE -> "${currency.format(p.unitPrice)} por minuto"
-        TariffMode.PER_BLOCK -> "${currency.format(p.unitPrice)} cada ${DurationFormat.minutes(p.unitMinutes.toLong())}" +
+        TariffMode.PER_BLOCK -> (if (p.tiers.isNotEmpty()) describeTiers(p, currency) + ", luego " else "") +
+            "${currency.format(p.unitPrice)} cada ${DurationFormat.minutes(p.unitMinutes.toLong())}" +
             if (p.fractionMinutes != p.unitMinutes) ", fraccion ${p.fractionMinutes} min" else ""
         TariffMode.FLAT -> "${currency.format(p.unitPrice)} por estancia"
     }
+
+    /** «hasta 20 min $500, hasta 40 min $800». */
+    fun describeTiers(p: TariffParams, currency: CurrencySpec): String =
+        p.tiers.joinToString(", ") { "hasta ${DurationFormat.minutes(it.upToMinutes.toLong())} ${currency.format(it.price)}" }
 
     fun lines(
         r: ChargeResult,

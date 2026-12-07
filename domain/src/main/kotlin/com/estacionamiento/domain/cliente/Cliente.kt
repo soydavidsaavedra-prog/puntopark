@@ -15,8 +15,15 @@ object Cliente {
     /** Tarifas que crea «Cargar tarifas iniciales» (pesos chilenos, sin decimales). */
     const val BLOQUE_MINUTOS = 20
     const val PRECIO_GENERAL = 500L
-    const val PRECIO_CAMION = 1500L
-    const val PRECIO_DIARIO = 4000L
+    const val PRECIO_CAMION = 0L
+    const val PRECIO_DIARIO = 0L
+
+    /** Modalidades que usa este cliente (las que no, no se crean ni aparecen al registrar un ingreso). */
+    const val USA_CAMION = false
+    const val USA_DIARIO = false
+
+    /** Tramos de la tarifa General: (hasta minutos, precio total). Vacío = solo bloques. */
+    val TRAMOS: List<Pair<Int, Long>> = listOf(20 to 500L, 40 to 800L, 60 to 1500L)
 
     /** Medios de pago iniciales, en orden. */
     val MEDIOS_PAGO: List<Pair<String, PaymentMethodKind>> = listOf(

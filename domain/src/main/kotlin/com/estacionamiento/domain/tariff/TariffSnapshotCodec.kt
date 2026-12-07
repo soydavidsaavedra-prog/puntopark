@@ -39,6 +39,8 @@ object TariffSnapshotCodec {
     ).apply {
         // Modalidad rápida: solo si la tarifa la tiene, así las instantáneas sin ella no cambian.
         p.quickMode?.let { put("qm", it.name) }
+        // Tramos: solo si la tarifa los tiene («20=500, 40=800»), por la misma razón.
+        if (p.tiers.isNotEmpty()) put("tr", TariffTier.format(p.tiers))
     }.entries.joinToString(";") { (k, v) -> "$k=${URLEncoder.encode(v, "UTF-8")}" }
 
     fun decode(text: String): TariffParams {
@@ -68,6 +70,8 @@ object TariffSnapshotCodec {
             vehicleTypeId = map["vt"]?.takeIf { it.isNotEmpty() }?.toLong(),
             vehicleTypeName = map["vtName"]?.takeIf { it.isNotEmpty() },
             quickMode = map["qm"]?.takeIf { it.isNotEmpty() }?.let { TariffQuickMode.valueOf(it) },
+            tiers = map["tr"]?.let { TariffTier.parse(it) ?: throw IllegalArgumentException("Tramos mal formados en la instantánea") }
+                ?: emptyList(),
         )
     }
 }

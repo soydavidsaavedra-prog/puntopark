@@ -31,7 +31,7 @@ class ConfirmedDefaultsTest {
 
     @Test
     fun emptyPhoneGetsEverything() {
-        val plan = ConfirmedDefaults.plan(emptyList(), emptyList(), truckType)
+        val plan = ConfirmedDefaults.plan(emptyList(), emptyList(), truckType, ConfirmedDefaults.ALL)
         assertEquals(listOf("General", "Camión", "Ticket diario"), plan.tariffs.map { it.name })
         assertEquals(truckType, plan.tariffs[1].vehicleTypeId)
         assertEquals(Cliente.MEDIOS_PAGO, plan.methods)
@@ -50,7 +50,7 @@ class ConfirmedDefaultsTest {
             ExistingTariff("Camiones", null, truckType, true),
         )
         // Los mismos medios, escritos en mayúsculas y con espacios: no se duplican.
-        val plan = ConfirmedDefaults.plan(existing, Cliente.MEDIOS_PAGO.map { " ${it.first.uppercase()} " }, truckType)
+        val plan = ConfirmedDefaults.plan(existing, Cliente.MEDIOS_PAGO.map { " ${it.first.uppercase()} " }, truckType, ConfirmedDefaults.ALL)
         assertTrue(plan.tariffs.isEmpty())
         assertTrue(plan.methods.isEmpty())
         assertEquals(3 + Cliente.MEDIOS_PAGO.size, plan.skipped.size)
@@ -58,14 +58,24 @@ class ConfirmedDefaultsTest {
 
     @Test
     fun sameNameWithoutModeIsNotDuplicated() {
-        val plan = ConfirmedDefaults.plan(listOf(ExistingTariff(" general ", null, null, true)), emptyList(), truckType)
+        val plan = ConfirmedDefaults.plan(listOf(ExistingTariff(" general ", null, null, true)), emptyList(), truckType, ConfirmedDefaults.ALL)
         assertEquals(listOf("Camión", "Ticket diario"), plan.tariffs.map { it.name })
     }
 
     @Test
     fun truckIsSkippedWithoutTheVehicleType() {
-        val plan = ConfirmedDefaults.plan(emptyList(), emptyList(), null)
+        val plan = ConfirmedDefaults.plan(emptyList(), emptyList(), null, ConfirmedDefaults.ALL)
         assertEquals(listOf("General", "Ticket diario"), plan.tariffs.map { it.name })
         assertTrue(plan.skipped.single().contains("Camión"))
+    }
+
+    @Test
+    fun onlyTheModesThisClientUsesAreCreated() {
+        val plan = ConfirmedDefaults.plan(emptyList(), emptyList(), truckType)
+        val expected = listOfNotNull("General", "Camión".takeIf { Cliente.USA_CAMION }, "Ticket diario".takeIf { Cliente.USA_DIARIO })
+        assertEquals(expected, plan.tariffs.map { it.name })
+        assertEquals(Cliente.TRAMOS.size, ConfirmedDefaults.GENERAL.tiers.size)
+        assertTrue(ConfirmedDefaults.TRUCK.tiers.isEmpty())
+        assertTrue(ConfirmedDefaults.DAILY.tiers.isEmpty())
     }
 }

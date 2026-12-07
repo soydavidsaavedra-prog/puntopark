@@ -21,9 +21,10 @@ data class SeedPlan(
 
 /**
  * Tarifas y métodos de pago iniciales del cliente (pesos chilenos), tomados de
- * `cliente/cliente.json` ([Cliente]): General y Camión por bloque de
- * [Cliente.BLOQUE_MINUTOS] minutos con cortesía 0, y ticket diario por las primeras
- * 24 h; los medios de pago de [Cliente.MEDIOS_PAGO].
+ * `cliente/cliente.json` ([Cliente]): General (con sus tramos, si tiene) y Camión por
+ * bloque de [Cliente.BLOQUE_MINUTOS] minutos con cortesía 0, y ticket diario por las
+ * primeras 24 h; los medios de pago de [Cliente.MEDIOS_PAGO]. Camión y Ticket diario
+ * solo si el cliente los usa ([Cliente.USA_CAMION], [Cliente.USA_DIARIO]).
  *
  * La carga solo crea lo que falta y nunca modifica lo existente: una modalidad que
  * ya tiene tarifa (activa o no), o una tarifa activa con el mismo nombre o para el
@@ -40,19 +41,29 @@ object ConfirmedDefaults {
         graceMinutes = 0, graceMode = GraceMode.ALWAYS_DEDUCTED,
         maxAmount = null, maxWindowMinutes = null, roundingStep = 1, rounding = AmountRounding.UP,
         quickMode = TariffQuickMode.GENERAL,
+        tiers = Cliente.TRAMOS.map { (hasta, precio) -> TariffTier(hasta, Money(precio)) },
     )
-    val TRUCK = GENERAL.copy(name = "Camión", unitPrice = Money(Cliente.PRECIO_CAMION), quickMode = TariffQuickMode.TRUCK)
-    val DAILY = GENERAL.copy(
+    val TRUCK = GENERAL.copy(name = "Camión", unitPrice = Money(Cliente.PRECIO_CAMION), quickMode = TariffQuickMode.TRUCK, tiers = emptyList())
+    val DAILY = GENERAL.copy(tiers = emptyList(),
         name = "Ticket diario", unitPrice = Money(Cliente.PRECIO_DIARIO),
         unitMinutes = DailyTicket.COVERED_MINUTES, fractionMinutes = DailyTicket.COVERED_MINUTES,
         quickMode = TariffQuickMode.DAILY,
     )
     val METHODS: List<Pair<String, PaymentMethodKind>> = Cliente.MEDIOS_PAGO
 
-    fun plan(tariffs: List<ExistingTariff>, methodNames: List<String>, truckTypeId: Long?): SeedPlan {
+    /** Las tarifas que crea la carga: General siempre; Camión y Ticket diario si el cliente las usa. */
+    val ALL: List<TariffParams> = listOf(GENERAL, TRUCK, DAILY)
+    val BASES: List<TariffParams> = listOfNotNull(GENERAL, TRUCK.takeIf { Cliente.USA_CAMION }, DAILY.takeIf { Cliente.USA_DIARIO })
+
+    fun plan(
+        tariffs: List<ExistingTariff>,
+        methodNames: List<String>,
+        truckTypeId: Long?,
+        bases: List<TariffParams> = BASES,
+    ): SeedPlan {
         val create = mutableListOf<TariffParams>()
         val skipped = mutableListOf<String>()
-        for (base in listOf(GENERAL, TRUCK, DAILY)) {
+        for (base in bases) {
             val mode = base.quickMode!!
             val params = if (mode == TariffQuickMode.TRUCK) base.copy(vehicleTypeId = truckTypeId) else base
             val marked = tariffs.firstOrNull { it.quickMode == mode }
