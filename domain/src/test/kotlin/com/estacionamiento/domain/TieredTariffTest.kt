@@ -30,7 +30,7 @@ class TieredTariffTest {
     @Test
     fun paulinaRates() {
         val expected = mapOf(
-            1L to 500L, 10L to 500L, 20L to 500L,
+            0L to 500L, 1L to 500L, 10L to 500L, 20L to 500L,
             21L to 800L, 30L to 800L, 40L to 800L,
             41L to 1500L, 60L to 1500L,
             61L to 2000L, 80L to 2000L,

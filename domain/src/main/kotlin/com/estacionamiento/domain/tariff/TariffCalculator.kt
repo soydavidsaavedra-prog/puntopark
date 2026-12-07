@@ -53,7 +53,8 @@ class InvalidStayTimesException(message: String) : IllegalArgumentException(mess
  * 4. Fracciones: el tiempo cobrable se redondea hacia arriba a múltiplos de la
  *    fracción y se cobra proporcionalmente al precio de la unidad. Con tramos
  *    ([TariffParams.tiers]) se cobra el primer tramo que cubre el tiempo y, pasado
- *    el último, su precio más las fracciones del tiempo restante.
+ *    el último, su precio más las fracciones del tiempo restante. Con tramos, una
+ *    estancia de 0 minutos paga el primer tramo (salvo convenio de minutos gratis).
  * 5. Cargo inicial (si hay): se suma una vez, dentro de la primera ventana.
  *    Máximo: por estancia, o por cada ventana de W minutos cobrables consecutivos.
  *    Mínimo (si hay): el importe tras el máximo no baja del mínimo.
@@ -101,7 +102,7 @@ object TariffCalculator {
         if (params.mode == TariffMode.FLAT) {
             billed = 0
             windows = listOf(BigDecimal.valueOf(params.unitPrice.minor))
-        } else if (chargeable == 0L) {
+        } else if (chargeable == 0L && (params.tiers.isEmpty() || agreement?.kind == AgreementKind.FREE_MINUTES)) {
             billed = 0
             windows = emptyList()
         } else {
