@@ -9,7 +9,7 @@ object Cliente {
     const val NOMBRE = "PUNTO PARK"
 
     /** Colores de marca como 0xAARRGGBB. */
-    const val COLOR_PRIMARIO = 0xFF009640L
+    const val COLOR_PRIMARIO = 0xFF00873AL
     const val COLOR_OSCURO = 0xFF0B3D22L
 
     /** Tarifas que crea «Cargar tarifas iniciales» (pesos chilenos, sin decimales). */
