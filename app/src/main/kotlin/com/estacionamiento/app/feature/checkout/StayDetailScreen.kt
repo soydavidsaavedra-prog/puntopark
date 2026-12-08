@@ -89,6 +89,11 @@ class StayDetailViewModel(
     private val authorizations: AuthorizationRepository? = null,
     /** Pide una pasada de envío tras guardar una solicitud. */
     private val requestSync: () -> Unit = {},
+    /**
+     * Imprime el comprobante de salida apenas se cobra (como el ticket de entrada al
+     * registrar). El cobro ya quedó guardado: si la impresión falla, se reintenta a mano.
+     */
+    private val printExitReceipt: suspend (Long) -> Unit = {},
 ) : ViewModel() {
     /** Una clave por pantalla de cobro: reintentos o dobles toques no duplican el pago. */
     private val idempotencyKey = UUID.randomUUID().toString()
@@ -136,7 +141,10 @@ class StayDetailViewModel(
         viewModelScope.launch {
             val request = CheckoutRequest(stayId, q.exitAt, amount, methodId, reference, idempotencyKey, choice())
             when (val r = repo.checkout(request, settings.allowPendingBalance, currency)) {
-                is AppResult.Ok -> { receipt = r.value; quote = null }
+                is AppResult.Ok -> {
+                    receipt = r.value; quote = null
+                    launch { runCatching { printExitReceipt(stayId) } }
+                }
                 is AppResult.Err -> { error = r.error.message; quote = null }
             }
             busy = false
@@ -183,9 +191,11 @@ class StayDetailViewModel(
 fun StayDetailScreen(stayId: Long, settings: ParkingSettings, onBack: () -> Unit) {
     val container = LocalAppContainer.current
     val vm = appViewModel {
-        StayDetailViewModel(it.stayRepository, stayId, it.authorizationRepository) {
-            it.syncController.request(com.estacionamiento.app.data.sync.SyncTrigger.NEW_OPERATION)
-        }
+        StayDetailViewModel(
+            it.stayRepository, stayId, it.authorizationRepository,
+            requestSync = { it.syncController.request(com.estacionamiento.app.data.sync.SyncTrigger.NEW_OPERATION) },
+            printExitReceipt = { id -> it.printService.printExitReceipt(id) },
+        )
     }
     val requests by container.authorizationRepository.observeForStay(stayId).collectAsState(initial = emptyList())
     val stay by container.stayRepository.observe(stayId).collectAsState(initial = null)
