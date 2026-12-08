@@ -11,6 +11,7 @@ import com.estacionamiento.app.data.repository.TariffRepository
 import com.estacionamiento.app.data.sync.SyncOutbox
 import com.estacionamiento.app.feature.active.ActiveFilter
 import com.estacionamiento.app.feature.active.filterActive
+import com.estacionamiento.core.Money
 import com.estacionamiento.core.AppResult
 import com.estacionamiento.core.CurrencySpec
 import com.estacionamiento.core.TimeSource
@@ -70,8 +71,9 @@ class ActiveFilterFlowTest {
         val tariffs = TariffRepository(db, clock)
         val truckType = db.vehicleTypeDao().getByName("Camión")!!.id
         val general = ok(tariffs.save(null, ConfirmedDefaults.GENERAL))
-        val truck = ok(tariffs.save(null, ConfirmedDefaults.TRUCK.copy(vehicleTypeId = truckType)))
-        val daily = ok(tariffs.save(null, ConfirmedDefaults.DAILY))
+        // Precios fijos de la prueba (no los del cliente, que puede no usar Camión ni Ticket diario).
+        val truck = ok(tariffs.save(null, ConfirmedDefaults.TRUCK.copy(vehicleTypeId = truckType, unitPrice = Money(1500), unitMinutes = 30, fractionMinutes = 30)))
+        val daily = ok(tariffs.save(null, ConfirmedDefaults.DAILY.copy(unitPrice = Money(4000))))
         // Tarifa sin modalidad, como las creadas a mano antes de la v6: su estancia solo sale en «Todos».
         val vanType = db.vehicleTypeDao().getByName("Camioneta")!!.id
         val legacy = ok(tariffs.save(null, ConfirmedDefaults.TRUCK.copy(name = "Camioneta antigua", vehicleTypeId = vanType, quickMode = null)))
