@@ -3,7 +3,7 @@
 --
 -- Antes de pegarlo:
 --   Supabase → Authentication → Users → Add user → Create new user
---   correo: dueno@ejemplo.cl   contraseña: una fuerte (12+)   marcar «Auto Confirm User».
+--   correo: puntopark@gmail.com   contraseña: una fuerte (12+)   marcar «Auto Confirm User».
 --
 -- Después: pegar este archivo completo en SQL Editor → Run. Debe terminar con una fila
 -- «dueño creado». Si sale un error, no se guardó nada: leer el mensaje y corregir.
@@ -19,9 +19,9 @@ begin
     raise exception 'Falta el esquema: pegar antes 1a, 1b y 1c.';
   end if;
   select id into v_id from auth.users
-   where lower(email) = 'dueno@ejemplo.cl' and email_confirmed_at is not null;
+   where lower(email) = 'puntopark@gmail.com' and email_confirmed_at is not null;
   if v_id is null then
-    raise exception 'No existe el usuario dueno@ejemplo.cl confirmado. Crearlo en Authentication → Users → Add user (marcar Auto Confirm User).';
+    raise exception 'No existe el usuario puntopark@gmail.com confirmado. Crearlo en Authentication → Users → Add user (marcar Auto Confirm User).';
   end if;
   if exists (select 1 from public.profile where role = 'OWNER') then
     if exists (select 1 from public.profile where id = v_id and role = 'OWNER') then
@@ -30,7 +30,7 @@ begin
     end if;
     raise exception 'Ya hay otro dueño en esta base. No se crea un segundo.';
   end if;
-  insert into public.profile (id, display_name, role) values (v_id, 'Nombre del dueño', 'OWNER');
+  insert into public.profile (id, display_name, role) values (v_id, 'Paulina', 'OWNER');
 end $plantilla$;
 
 insert into public.payment_method (name, kind, sort_order) values
