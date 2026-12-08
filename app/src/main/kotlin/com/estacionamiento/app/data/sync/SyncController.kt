@@ -89,6 +89,17 @@ class SyncSettings(private val db: AppDatabase, private val time: TimeSource) {
         settings.upsertAll(listOf(SettingEntity(KEY_ENABLED, "true", now)))
     }
 
+    /**
+     * Envío obligatorio: activa el envío con línea base 0, así sale TODO lo registrado en el
+     * teléfono, también lo anterior a esta versión (p. ej. una caja abierta antes). Lo ya
+     * enviado no se repite: la cola solo envía lo pendiente. No hace nada si ya está así.
+     */
+    suspend fun enableEverything() = db.withTransaction {
+        if (settings.getValue(KEY_ENABLED) == "true" && settings.getValue(KEY_BASELINE_SEQ) == "0") return@withTransaction
+        val now = time.nowMillis()
+        settings.upsertAll(listOf(SettingEntity(KEY_BASELINE_SEQ, "0", now), SettingEntity(KEY_ENABLED, "true", now)))
+    }
+
     suspend fun disable() = settings.upsertAll(listOf(SettingEntity(KEY_ENABLED, "false", time.nowMillis())))
 
     suspend fun isDeviceRegistered(): Boolean = settings.getValue(KEY_DEVICE_REGISTERED) == "true"
@@ -223,8 +234,8 @@ class SyncController(
     /** Solicitudes de autorización: se envían, se lee su decisión y se aplican las autorizadas. */
     private val authorizations: AuthorizationStore? = null,
     /**
-     * true = el envío está siempre activo: se enciende solo al abrir la app (con la línea
-     * base de ese momento, así en una instalación nueva se envía todo) y no se puede apagar.
+     * true = el envío está siempre activo: se enciende solo al abrir la app, envía todo lo
+     * registrado en el teléfono (línea base 0) y no se puede apagar.
      * Solo tiene efecto si la versión trae servidor ([isConfigured]).
      */
     val alwaysOn: Boolean = false,
@@ -236,7 +247,7 @@ class SyncController(
     private val forced get() = alwaysOn && isConfigured
 
     suspend fun applySetting() {
-        if (forced && !settings.isEnabled()) settings.enable()
+        if (forced) settings.enableEverything()
         if (settings.isEnabled()) start() else stop()
     }
 
@@ -263,7 +274,7 @@ class SyncController(
      * o esta versión no trae servidor; en ese caso no se toca la cola.
      */
     suspend fun runBackgroundPass(): SyncReport? {
-        if (forced && !settings.isEnabled()) settings.enable()
+        if (forced) settings.enableEverything()
         if (!settings.isEnabled()) return null
         val transport = withContext(mainDispatcher) { transportFactory() } ?: return null
         return runPass(transport).also { settings.saveReport(it) }

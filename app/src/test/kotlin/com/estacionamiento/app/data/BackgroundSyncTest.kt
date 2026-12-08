@@ -137,18 +137,20 @@ class BackgroundSyncTest {
         val c = controller(backgroundScope, FakeTransport(), background, alwaysOn = true)
         c.applySetting()
         assertTrue(settings.isEnabled())
-        assertNotNull(settings.baselineSeq())
+        assertEquals(0L, settings.baselineSeq())
         c.setEnabled(false)
         assertTrue(settings.isEnabled())
         assertEquals(0, background.cancelled)
     }
 
     @Test
-    fun mandatoryBackgroundPassSendsEvenIfNeverTurnedOn() = runTest {
+    fun mandatoryBackgroundPassSendsEverythingEvenIfNeverTurnedOn() = runTest {
         enter("FOND12")
         val t = FakeTransport()
         assertNotNull(controller(backgroundScope, t, alwaysOn = true).runBackgroundPass())
         assertTrue(settings.isEnabled())
+        // Lo registrado antes de activar también sale (p. ej. una caja abierta en la versión anterior).
+        assertTrue(t.batches.flatten().isNotEmpty())
     }
 
     @Test
