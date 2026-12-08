@@ -143,6 +143,11 @@ def leer_config() -> dict:
             salida.append((hasta, precio))
         return salida
     r["tramos"] = tomar(tramos)
+    # Envío al servidor siempre activo (sin interruptor en la app). Por defecto: false.
+    eo = c.get("envioObligatorio", False)
+    if not isinstance(eo, bool):
+        errores.append("envioObligatorio: true o false")
+    r["envioObligatorio"] = eo is True
     medios = c.get("mediosPago")
     if not isinstance(medios, list) or not medios:
         errores.append("mediosPago: lista con al menos un medio")
@@ -229,6 +234,9 @@ object Cliente {{
     /** Tramos de la tarifa General: (hasta minutos, precio total). Vacío = solo bloques. */
     val TRAMOS: List<Pair<Int, Long>> = listOf({", ".join(f"{h} to {p}L" for h, p in c['tramos'])})
 
+    /** true = el envío al servidor está siempre activo y no se puede apagar en la app. */
+    const val ENVIO_OBLIGATORIO = {'true' if c['envioObligatorio'] else 'false'}
+
     /** Medios de pago iniciales, en orden. */
     val MEDIOS_PAGO: List<Pair<String, PaymentMethodKind>> = listOf(
         {medios},
@@ -252,6 +260,37 @@ def escapar_xml(s: str) -> str:
     return s.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;").replace("'", "\\'")
 
 
+def clp(n: int) -> str:
+    return "$" + f"{n:,}".replace(",", ".")
+
+
+def reglas_cobro(c: dict) -> list[str]:
+    """Texto de referencia del panel (Tarifas), desde las tarifas de cliente.json."""
+    b = c["bloque"]
+    out = []
+    if c["tramos"]:
+        desde = 0
+        for i, (hasta, precio) in enumerate(c["tramos"]):
+            extra = " (incluye el minuto 0)" if i == 0 else ""
+            out.append(f"General: {clp(precio)} de {desde} a {hasta} minutos{extra}.")
+            desde = hasta + 1
+        ultimo, precio_ultimo = c["tramos"][-1]
+        out.append(f"General, después de {ultimo} minutos: {clp(c['general'])} por cada bloque de {b} minutos iniciado.")
+        m = ultimo + 2 * b
+        total = precio_ultimo + 2 * c["general"]
+        h, r = divmod(m, 60)
+        dur = f"{h} h {r} min" if h else f"{r} min"
+        out.append(f"Ejemplo: {dur} = {clp(total)}.")
+    else:
+        out.append(f"General: {clp(c['general'])} por cada bloque de {b} minutos iniciado.")
+    if c["camion"] is not None:
+        out.append(f"Camiones: {clp(c['camion'])} por cada bloque de {b} minutos iniciado.")
+    if c["diario"] is not None:
+        out.append(f"Ticket diario: {clp(c['diario'])} por las primeras 24 horas.")
+    out.append("Minutos de gracia configurables en la app.")
+    return out
+
+
 def marca_ts(c: dict, logo_tam: tuple[int, int]) -> str:
     return f"""// {AVISO}
 
@@ -262,6 +301,10 @@ export const MARCA_NOMBRE_CORTO = {json.dumps(c['nombreCorto'], ensure_ascii=Fal
 /** Tamaño real de public/logo.png, para que next/image no lo deforme. */
 export const LOGO_ANCHO = {logo_tam[0]};
 export const LOGO_ALTO = {logo_tam[1]};
+/** Reglas de cobro de referencia (pantalla Tarifas). El panel no calcula con esto. */
+export const REGLAS_COBRO: string[] = {json.dumps(reglas_cobro(c), ensure_ascii=False, indent=2)};
+/** true si el cliente usa ticket diario (muestra el aviso de después de 24 h). */
+export const USA_DIARIO = {'false' if c['diario'] is None else 'true'};
 """
 
 

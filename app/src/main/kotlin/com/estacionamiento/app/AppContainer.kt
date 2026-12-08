@@ -4,6 +4,7 @@ import android.content.Context
 import android.net.ConnectivityManager
 import android.net.Network
 import android.os.Build
+import com.estacionamiento.domain.cliente.Cliente
 import com.estacionamiento.app.account.AccountConfig
 import com.estacionamiento.app.account.AccountRepository
 import com.estacionamiento.app.account.ConfigGateway
@@ -169,6 +170,7 @@ class AppContainer(context: Context, val time: TimeSource = TimeSource.SYSTEM) {
         othersFactory = { otherAuthorsTransports() },
         afterPass = { quickAccess?.releaseSent() },
         authorizations = authorizationRepository,
+        alwaysOn = Cliente.ENVIO_OBLIGATORIO,
     )
 
     /** Lo último que el servidor dejó en conflicto o rechazó, para mostrar el motivo. */

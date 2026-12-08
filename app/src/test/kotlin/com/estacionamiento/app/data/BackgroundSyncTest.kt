@@ -34,6 +34,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.test.runTest
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
@@ -97,7 +98,12 @@ class BackgroundSyncTest {
         context.deleteDatabase(dbName)
     }
 
-    private fun controller(scope: CoroutineScope, transport: SyncTransport?, background: BackgroundSync = BackgroundSync.NONE) = SyncController(
+    private fun controller(
+        scope: CoroutineScope,
+        transport: SyncTransport?,
+        background: BackgroundSync = BackgroundSync.NONE,
+        alwaysOn: Boolean = false,
+    ) = SyncController(
         scope = scope,
         settings = settings,
         store = RoomOutboxStore(db, outbox, settings),
@@ -106,6 +112,7 @@ class BackgroundSyncTest {
         transportFactory = { transport },
         background = background,
         mainDispatcher = Dispatchers.Unconfined,
+        alwaysOn = alwaysOn,
     )
 
     private suspend fun enter(plate: String) =
@@ -122,6 +129,26 @@ class BackgroundSyncTest {
         // Al abrir la app con el envío apagado no se programa nada.
         c.applySetting()
         assertEquals(1, background.scheduled)
+    }
+
+    @Test
+    fun mandatorySendingTurnsItselfOnAndCannotBeTurnedOff() = runTest {
+        val background = CountingBackground()
+        val c = controller(backgroundScope, FakeTransport(), background, alwaysOn = true)
+        c.applySetting()
+        assertTrue(settings.isEnabled())
+        assertNotNull(settings.baselineSeq())
+        c.setEnabled(false)
+        assertTrue(settings.isEnabled())
+        assertEquals(0, background.cancelled)
+    }
+
+    @Test
+    fun mandatoryBackgroundPassSendsEvenIfNeverTurnedOn() = runTest {
+        enter("FOND12")
+        val t = FakeTransport()
+        assertNotNull(controller(backgroundScope, t, alwaysOn = true).runBackgroundPass())
+        assertTrue(settings.isEnabled())
     }
 
     @Test

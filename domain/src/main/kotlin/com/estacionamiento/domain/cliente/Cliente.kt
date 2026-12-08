@@ -25,6 +25,9 @@ object Cliente {
     /** Tramos de la tarifa General: (hasta minutos, precio total). Vacío = solo bloques. */
     val TRAMOS: List<Pair<Int, Long>> = listOf(20 to 500L, 40 to 800L, 60 to 1500L)
 
+    /** true = el envío al servidor está siempre activo y no se puede apagar en la app. */
+    const val ENVIO_OBLIGATORIO = true
+
     /** Medios de pago iniciales, en orden. */
     val MEDIOS_PAGO: List<Pair<String, PaymentMethodKind>> = listOf(
         "Efectivo" to PaymentMethodKind.CASH,

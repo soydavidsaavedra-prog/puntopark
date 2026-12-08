@@ -222,17 +222,26 @@ class SyncController(
     private val mainDispatcher: CoroutineDispatcher = Dispatchers.Main,
     /** Solicitudes de autorización: se envían, se lee su decisión y se aplican las autorizadas. */
     private val authorizations: AuthorizationStore? = null,
+    /**
+     * true = el envío está siempre activo: se enciende solo al abrir la app (con la línea
+     * base de ese momento, así en una instalación nueva se envía todo) y no se puede apagar.
+     * Solo tiene efecto si la versión trae servidor ([isConfigured]).
+     */
+    val alwaysOn: Boolean = false,
 ) {
     private var scheduler: SyncScheduler? = null
     private var watcher: Job? = null
     private val passLock = Mutex()
 
+    private val forced get() = alwaysOn && isConfigured
+
     suspend fun applySetting() {
+        if (forced && !settings.isEnabled()) settings.enable()
         if (settings.isEnabled()) start() else stop()
     }
 
     suspend fun setEnabled(on: Boolean) {
-        if (on) settings.enable() else settings.disable()
+        if (on) settings.enable() else if (!forced) settings.disable()
         applySetting()
     }
 
@@ -254,6 +263,7 @@ class SyncController(
      * o esta versión no trae servidor; en ese caso no se toca la cola.
      */
     suspend fun runBackgroundPass(): SyncReport? {
+        if (forced && !settings.isEnabled()) settings.enable()
         if (!settings.isEnabled()) return null
         val transport = withContext(mainDispatcher) { transportFactory() } ?: return null
         return runPass(transport).also { settings.saveReport(it) }

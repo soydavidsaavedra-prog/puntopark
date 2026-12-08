@@ -6,6 +6,7 @@ import { graceMode, methodKind, tariffMode } from "@/lib/labels";
 import { listPaymentMethods, listTariffs, recentSnapshots } from "@/lib/queries";
 import { describeSnapshot, quickModeLabel } from "@/lib/snapshot";
 import { groupSnapshots } from "@/lib/tariffs";
+import { REGLAS_COBRO, USA_DIARIO } from "@/lib/marca";
 import { createClient } from "@/lib/supabase/server";
 
 export const metadata: Metadata = { title: "Tarifas y modalidades" };
@@ -22,13 +23,14 @@ export default async function Tariffs() {
 
       <Card title="Reglas de cobro vigentes (referencia)" className="mb-6">
         <ul className="list-disc space-y-1 pl-5 text-sm">
-          <li>General: $900 por cada bloque de 30 minutos iniciado.</li>
-          <li>Camiones: $1.500 por cada bloque de 30 minutos iniciado.</li>
-          <li>Ticket diario: $4.000 por las primeras 24 horas.</li>
-          <li>Minutos de gracia configurables en la app.</li>
-          <li>
-            Ticket diario después de 24 horas: <Badge tone="warn">Pendiente de decisión</Badge>
-          </li>
+          {REGLAS_COBRO.map((r) => (
+            <li key={r}>{r}</li>
+          ))}
+          {USA_DIARIO && (
+            <li>
+              Ticket diario después de 24 horas: <Badge tone="warn">Pendiente de decisión</Badge>
+            </li>
+          )}
         </ul>
         <p className="mt-3 text-xs text-ink-soft">
           El cobro lo calcula la app con la tarifa guardada en cada estadía al entrar. El panel no recalcula montos ni cambia tarifas.

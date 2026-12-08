@@ -54,6 +54,8 @@ class SyncViewModel(
     problems: Flow<List<SyncOperationEntity>> = flowOf(emptyList()),
 ) : ViewModel() {
     val isConfigured = controller.isConfigured
+    /** Envío obligatorio: sin interruptor, siempre activo. */
+    val alwaysOn = controller.alwaysOn && controller.isConfigured
     val enabled: StateFlow<Boolean?> = controller.settings.enabled.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
     val counts: StateFlow<SyncCounts?> = controller.settings.counts.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
     val lastSync: StateFlow<LastSync?> = controller.settings.lastSync.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
@@ -110,12 +112,20 @@ fun SyncCard() {
         run {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Icon(AppIcons.Signal, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.padding(end = 10.dp))
-                Text("Envío al servidor (prueba)", style = MaterialTheme.typography.titleSmall, modifier = Modifier.weight(1f))
-                Switch(
-                    checked = enabled == true,
-                    enabled = vm.isConfigured && enabled != null,
-                    onCheckedChange = { on -> if (on) confirming = true else vm.setEnabled(false) },
+                Text(
+                    if (vm.alwaysOn) "Envío al servidor" else "Envío al servidor (prueba)",
+                    style = MaterialTheme.typography.titleSmall,
+                    modifier = Modifier.weight(1f),
                 )
+                if (vm.alwaysOn) {
+                    Text("Siempre activo", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
+                } else {
+                    Switch(
+                        checked = enabled == true,
+                        enabled = vm.isConfigured && enabled != null,
+                        onCheckedChange = { on -> if (on) confirming = true else vm.setEnabled(false) },
+                    )
+                }
             }
             if (!vm.isConfigured) {
                 Text("Esta versión no trae servidor configurado.", style = MaterialTheme.typography.bodySmall)
