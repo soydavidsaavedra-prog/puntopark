@@ -13,6 +13,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontFamily
+import com.estacionamiento.domain.cliente.Cliente
 import com.estacionamiento.app.data.db.StayEntity
 import com.estacionamiento.app.data.repository.ActiveStay
 import com.estacionamiento.app.ui.components.ChoiceOption
@@ -50,11 +51,20 @@ fun ActiveListScreen(currency: CurrencySpec, onOpen: (Long) -> Unit, onBack: () 
     }
 }
 
-internal val ACTIVE_FILTERS = listOf(
+internal val ALL_ACTIVE_FILTERS = listOf(
     ChoiceOption(ActiveFilter.ALL, "Todos"),
     ChoiceOption(ActiveFilter.TRUCK, "Camión", AppIcons.Truck),
     ChoiceOption(ActiveFilter.DAILY, "Ticket diario", AppIcons.Calendar),
 )
+
+/** Solo las modalidades que usa este cliente; si queda solo «Todos», no se muestra el filtro. */
+internal val ACTIVE_FILTERS = ALL_ACTIVE_FILTERS.filter {
+    when (it.value) {
+        ActiveFilter.TRUCK -> Cliente.USA_CAMION
+        ActiveFilter.DAILY -> Cliente.USA_DIARIO
+        else -> true
+    }
+}
 
 /** Búsqueda, filtro por modalidad y filas. Filtrar no cambia ni quita estancias: solo lo que se ve. */
 @Composable
@@ -67,6 +77,7 @@ internal fun ActiveListContent(
     filter: ActiveFilter,
     onFilter: (ActiveFilter) -> Unit,
     onOpen: (Long) -> Unit,
+    filters: List<ChoiceOption<ActiveFilter>> = ACTIVE_FILTERS,
 ) {
     OutlinedTextField(
         value = query,
@@ -75,7 +86,7 @@ internal fun ActiveListContent(
         singleLine = true,
         modifier = Modifier.fillMaxWidth(),
     )
-    ChoiceSelector(ACTIVE_FILTERS, selected = filter, onSelect = onFilter)
+    if (filters.size > 1) ChoiceSelector(filters, selected = filter, onSelect = onFilter)
     val all = stays
     if (all == null) { Text("Cargando…"); return }
     val shown = remember(all, filter, query) { filterActive(all, filter, query) }

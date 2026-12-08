@@ -25,6 +25,7 @@ import androidx.compose.ui.unit.dp
 import com.estacionamiento.app.data.db.StayEntity
 import com.estacionamiento.app.data.repository.ActiveStay
 import com.estacionamiento.app.feature.active.ActiveFilter
+import com.estacionamiento.app.feature.active.ALL_ACTIVE_FILTERS
 import com.estacionamiento.app.feature.active.ActiveListContent
 import com.estacionamiento.app.ui.theme.EstacionamientoTheme
 import com.estacionamiento.core.CurrencySpec
@@ -78,7 +79,7 @@ class ActiveListLayoutTest {
     private fun show() = rule.setContent {
         EstacionamientoTheme {
             Column(Modifier.size(328.dp, 488.dp).verticalScroll(rememberScrollState())) {
-                ActiveListContent(stays, now, CurrencySpec("CLP", 0), query, { query = it }, filter, { filter = it }) { opened += it }
+                ActiveListContent(stays, now, CurrencySpec("CLP", 0), query, { query = it }, filter, { filter = it }, { opened += it }, ALL_ACTIVE_FILTERS)
             }
         }
     }
