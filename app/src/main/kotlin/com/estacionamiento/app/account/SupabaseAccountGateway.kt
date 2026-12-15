@@ -44,7 +44,7 @@ import kotlinx.serialization.json.put
 class SupabaseAccountGateway(
     private val config: AccountConfig,
     private val vault: ProfileVault,
-) : AccountGateway, TeamGateway, ConfigGateway, SessionHost {
+) : AccountGateway, TeamGateway, ConfigGateway, SharedStaysGateway, SessionHost {
 
     /** Quién tiene el teléfono desbloqueado: su sesión es la del cliente principal. */
     @Volatile
@@ -221,6 +221,20 @@ class SupabaseAccountGateway(
             ).data,
             methods = client.from("payment_method").select(Columns.list("id", "name", "kind", "active", "sort_order")).data,
         )
+    }
+
+    // ───────────── Vehículos compartidos entre teléfonos (lectura de miembro) ─────────────
+
+    override suspend fun fetchActiveIdsJson(): String = mapped {
+        // Sin sesión, RLS respondería una lista vacía, que se confundiría con «no queda nadie».
+        if (client.auth.currentSessionOrNull() == null) throw AccountException(AccountError.NOT_SIGNED_IN)
+        client.from("stay").select(Columns.list("id", "entry_device_id")) { filter { eq("status", "ACTIVE") } }.data
+    }
+
+    override suspend fun fetchStaysJson(uuids: List<String>): String = mapped {
+        if (client.auth.currentSessionOrNull() == null) throw AccountException(AccountError.NOT_SIGNED_IN)
+        if (uuids.isEmpty()) "[]"
+        else client.from("stay").select(Columns.list(*SHARED_STAY_COLUMNS.toTypedArray())) { filter { isIn("id", uuids) } }.data
     }
 
     private fun currentUser(): AccountUser? {

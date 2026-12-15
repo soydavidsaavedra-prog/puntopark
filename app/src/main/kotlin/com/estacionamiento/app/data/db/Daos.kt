@@ -1,6 +1,7 @@
 package com.estacionamiento.app.data.db
 
 import androidx.room.Dao
+import androidx.room.Delete
 import androidx.room.Insert
 import androidx.room.OnConflictStrategy
 import androidx.room.Query
@@ -116,6 +117,13 @@ interface StayDao {
 
     @Query("SELECT * FROM stay WHERE status = 'ACTIVE' ORDER BY entryAt DESC")
     fun observeActive(): Flow<List<StayEntity>>
+
+    @Query("SELECT * FROM stay WHERE status = 'ACTIVE'")
+    suspend fun activeList(): List<StayEntity>
+
+    /** Solo para quitar una estancia de otro teléfono que ya salió (sin cobros ni registros aquí). */
+    @Delete
+    suspend fun delete(stay: StayEntity)
 
     @Query("SELECT * FROM stay WHERE status = 'ACTIVE' AND plate = :plate")
     suspend fun getActiveByPlate(plate: String): List<StayEntity>

@@ -247,3 +247,34 @@ dejaba en la cola y salen al actualizarla, en orden y una sola vez.
 - Tipos de vehículo, convenios, tickets especiales y lo exclusivo del teléfono en cada
   tarifa (tipo de vehículo, cargo inicial, mínimo) no existen en el servidor y no se tocan.
 
+
+## 13. Varios teléfonos a la vez (vehículos compartidos, app, sin migración)
+
+Para operar con dos o más teléfonos al mismo tiempo, cada uno con su operador, su caja y
+su impresora. El envío ya sube al instante lo que registra cada teléfono; además cada
+teléfono **baja** lo que registraron los demás (`app/data/sync/SharedStays.kt`):
+
+- Cada 5 s, solo con la app a la vista, alguien desbloqueado, red y el envío activo, lee
+  `stay?select=id,entry_device_id&status=eq.ACTIVE` (liviano). Las filas completas
+  (`SHARED_STAY_COLUMNS`) se piden solo para ids nuevos o que cambiaron. Al volver la red,
+  al traer la app al frente y tras cada envío, la lectura se adelanta.
+- **Activa de otro teléfono:** se copia en Room tal cual (mismo `uuid`, `deviceId` del
+  otro teléfono, nota «Ingreso registrado en otro teléfono»), sin operaciones en la cola.
+  Se encuentra por patente o por el QR del ticket y se cobra como cualquier otra. El
+  cobro y el cierre viajan sin `causationOperationId` (el ingreso no está en este
+  teléfono) y el servidor los acepta: no exige que salga por el teléfono donde entró.
+- **Propia que salió por otro teléfono:** si el servidor ya guardó su ingreso, no tiene
+  nada pendiente aquí y la fila se ve `CLOSED`/`VOIDED`, se cierra aquí con los importes
+  del servidor y la nota «Salida registrada en otro teléfono». No genera operaciones.
+  Si RLS no la deja ver (la ingresó otra persona y quien está ahora es miembro), se deja
+  como está y se vuelve a preguntar de vez en cuando.
+- **Copia que ya no está activa:** se quita (si se ve cerrada, enseguida; si no se ve,
+  a la segunda pasada).
+- Nunca toca una estancia con operaciones sin enviar. Sin red no hace nada: cada
+  teléfono sigue solo y se ponen al día al volver la red.
+- Si dos teléfonos cobran el mismo vehículo sin red, el servidor ya lo deja como
+  `POSSIBLE_DOUBLE_CHARGE` (§6) para que el dueño lo revise.
+- RLS que se usa (ya existente, `1b_esquema.sql`): un miembro ve todas las estancias
+  `ACTIVE` y las suyas; supervisora y dueño ven todas.
+- Cuota: la lectura liviana pesa ~80 bytes por vehículo activo. Con 30 vehículos y dos
+  teléfonos abiertos 12 h al día son ~1 GB al mes de salida de Supabase (plan gratis: 5 GB).

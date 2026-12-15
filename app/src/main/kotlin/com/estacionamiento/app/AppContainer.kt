@@ -34,6 +34,9 @@ import com.estacionamiento.app.data.repository.TariffRepository
 import com.estacionamiento.app.data.sync.AuthorReach
 import com.estacionamiento.app.data.sync.AuthorUnsent
 import com.estacionamiento.app.data.sync.RoomOutboxStore
+import com.estacionamiento.app.data.sync.SharedStays
+import com.estacionamiento.app.data.sync.SharedStaysPoller
+import com.estacionamiento.app.data.sync.SharedStaysReport
 import com.estacionamiento.app.data.sync.SyncController
 import com.estacionamiento.app.data.sync.SyncOutbox
 import com.estacionamiento.app.data.sync.SyncSettings
@@ -168,7 +171,11 @@ class AppContainer(context: Context, val time: TimeSource = TimeSource.SYSTEM) {
         transportFactory = { accountGateway?.syncTransport(deviceName) },
         background = WorkManagerBackgroundSync(context.applicationContext),
         othersFactory = { otherAuthorsTransports() },
-        afterPass = { quickAccess?.releaseSent() },
+        afterPass = {
+            quickAccess?.releaseSent()
+            // Lo recién enviado (p. ej. una salida) ya está en el servidor: los demás teléfonos lo ven.
+            sharedStaysPoller.poke()
+        },
         authorizations = authorizationRepository,
         alwaysOn = Cliente.ENVIO_OBLIGATORIO,
     )
@@ -207,6 +214,33 @@ class AppContainer(context: Context, val time: TimeSource = TimeSource.SYSTEM) {
             .map { SupabaseAccountGateway.userSyncTransport(config, profileVault, it, deviceName) }
     }
 
+    /**
+     * Vehículos compartidos entre teléfonos: cada [SharedStaysPoller.DEFAULT_INTERVAL_MILLIS] baja
+     * lo que registraron los demás (ver [SharedStays]). Solo con la app a la vista, alguien
+     * desbloqueado y el envío activo; sin red no hace nada y la operación sigue igual.
+     */
+    val sharedStays = SharedStays(database, syncOutbox, time) { accountGateway }
+    val sharedStaysPoller = SharedStaysPoller(
+        scope = appScope,
+        shouldRun = {
+            accountConfig != null && backgroundSince == 0L && _online.value != false &&
+                quickAccess?.unlocked?.value != null && (Cliente.ENVIO_OBLIGATORIO || syncSettings.isEnabled())
+        },
+        runOnce = {
+            val r = sharedStays.runOnce()
+            if (r != SharedStaysReport()) {
+                techLog.add("Otros teléfonos: ${r.imported} nuevos, ${r.closedElsewhere} salieron allá, ${r.removed} quitados")
+            }
+        },
+    )
+
+    /** Arranca la lectura de otros teléfonos. Llamar en el hilo principal: crea el cliente de Supabase. */
+    fun startSharedStays() {
+        // Crea aquí el acceso rápido (y con él el cliente), no en el hilo de la lectura.
+        if (accountConfig == null || quickAccess == null) return
+        sharedStaysPoller.start()
+    }
+
     private val _online = MutableStateFlow<Boolean?>(null)
 
     /** Hay una red por defecto (no garantiza que el servidor responda). null = aún no se sabe. Solo para mostrar. */
@@ -221,6 +255,7 @@ class AppContainer(context: Context, val time: TimeSource = TimeSource.SYSTEM) {
                 override fun onAvailable(network: Network) {
                     _online.value = true
                     syncController.request(SyncTrigger.NETWORK_AVAILABLE)
+                    sharedStaysPoller.poke()
                 }
 
                 override fun onLost(network: Network) {
