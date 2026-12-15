@@ -132,7 +132,10 @@ class AppContainer(context: Context, val time: TimeSource = TimeSource.SYSTEM) {
     val profileVault = ProfileVault(FileVaultStorage(context.applicationContext), KeystoreCipher(), time::nowMillis)
 
     /** Cliente principal de Supabase: la cuenta y el envío de la cola usan la sesión de quien desbloqueó. */
-    private val accountGateway: SupabaseAccountGateway? by lazy { accountConfig?.let { SupabaseAccountGateway(it, profileVault) } }
+    private val accountGateway: SupabaseAccountGateway? by lazy { accountConfig?.let {
+            // Al renovarse la sesión (p. ej. volvió la red tras operar sin conexión), envía lo pendiente.
+            SupabaseAccountGateway(it, profileVault, onSessionReady = { syncController.request(SyncTrigger.NETWORK_AVAILABLE) })
+        } }
 
     /** Selección de perfil y PIN. null si esta versión no trae servidor configurado. */
     val quickAccess: QuickAccess? by lazy {
