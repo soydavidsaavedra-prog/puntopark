@@ -67,7 +67,7 @@ En palabras:
 | Una tarifa no repite número de versión | `tariff_version (tariff_id, version)` único |
 | Importes en pesos enteros y no negativos; un cobro es mayor que 0 | `CHECK` |
 | Una estancia cerrada tiene salida, total y operación de cierre | `CHECK stay_closed_has_totals` |
-| Nadie decide su propia solicitud; una decisión tiene autor y hora | `CHECK` en `authorization_request` |
+| Solo el dueño decide su propia solicitud; una decisión tiene autor y hora | Trigger `auth_request_not_self` en `authorization_request` (desde 15-12-2026) |
 | Estados con los mismos nombres que los enum de Kotlin | `CHECK ... in (...)` |
 
 **Índices:** estancias por patente y estado, por estado, por fecha de entrada y por usuario. Cobros por estancia, por usuario y fecha, y por verificación pendiente. Operaciones por estancia, por remitente y las que no fueron aceptadas. Solicitudes e incidencias por estado. Auditoría por fila y por fecha.
@@ -105,7 +105,7 @@ El rol se lee de `profile` con `auth.uid()`. Nada de lo que envíe el teléfono 
 | Turnos, caja, anulaciones de cobro y tickets especiales (v2) | ❌ | Lee lo que él envió | Lee lo que ella envió (P14) | Lee todo |
 | Pedir autorización | ❌ | ✅ | ✅ | ✅ |
 | Decidir autorización | ❌ | ❌ | Solo los tipos que el dueño habilite | ✅ todas |
-| Decidir su propia solicitud | ❌ | ❌ | ❌ | ❌ |
+| Decidir su propia solicitud | ❌ | ❌ | ❌ | ✅ (15-12-2026) |
 | Incidencias | ❌ | Lee las que reportó | Lee todas y resuelve | Lee todas y resuelve |
 | Reglas de autorización | ❌ | ❌ | Lee | Lee y modifica |
 | Auditoría | ❌ | ❌ | ❌ | Lee |

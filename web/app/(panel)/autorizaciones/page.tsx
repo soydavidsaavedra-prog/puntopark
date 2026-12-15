@@ -59,7 +59,7 @@ export default async function Authorizations({ searchParams }: { searchParams: P
             ))}
           </ul>
         )}
-        <p className="mt-2 text-xs text-ink-soft">Nadie decide su propia solicitud. Lo comprueba el servidor en cada decisión.</p>
+        <p className="mt-2 text-xs text-ink-soft">La supervisora no decide sus propias solicitudes; el dueño decide todas. Lo comprueba el servidor en cada decisión.</p>
       </Card>
 
       <FilterBar>

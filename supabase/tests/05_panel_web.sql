@@ -148,8 +148,10 @@ select pg_temp.throws(format('select public.decide_authorization(%L, %L)', :req,
 select pg_temp.login(:owner);
 select pg_temp.ok(public.request_authorization(:req2, 'EXIT_WITH_BALANCE', :active, null, 'PRUEBA propia', '{"maxBalanceClp": 1000}') ->> 'status'
     = 'PENDING_AUTHORIZATION', 'el dueño también puede pedir');
-select pg_temp.throws(format('select public.decide_authorization(%L, %L)', :req2, 'AUTHORIZED'),
-    'ni el dueño decide su propia solicitud', '42501');
+select pg_temp.ok(public.decide_authorization(:req2, 'AUTHORIZED', 'PRUEBA propia ok') ->> 'status' = 'AUTHORIZED',
+    'el dueño decide su propia solicitud (acceso total, 15-12-2026)');
+select pg_temp.ok((select decided_by = :owner and requested_by = :owner from public.authorization_request where id = :req2),
+    'la autoaprobación del dueño queda a su nombre');
 select pg_temp.ok(public.decide_authorization(:req, 'REJECTED', 'PRUEBA no corresponde') ->> 'status' = 'REJECTED',
     'el dueño decide desde el panel');
 select pg_temp.ok((select decided_by = :owner and decision_note = 'PRUEBA no corresponde' from public.authorization_request where id = :req),
@@ -166,6 +168,35 @@ select pg_temp.ok((select sum(amount_clp) = 900 from public.payment where status
 select pg_temp.ok((select count(*) > 0 from public.audit_log), 'el dueño lee la auditoría');
 select pg_temp.ok((select count(*) = 4 from public.operation), 'el dueño ve los envíos de los teléfonos');
 select pg_temp.throws($$update public.stay set total_clp = 1$$, 'ni el dueño edita estadías desde la API', '42501');
+reset role;
+
+-- ───────────────────────── Dueño: concilia su propio cobro ─────────────────────────
+
+-- El cobro de prueba pasa a ser un débito del dueño (directo, sin triggers: solo para la prueba).
+set session_replication_role = replica;
+update public.payment set user_id = :owner, method_kind = 'ELECTRONIC', method_name = 'Débito',
+       verification = 'DECLARED_UNVERIFIED' where id = :pay;
+set session_replication_role = origin;
+set role authenticated;
+select pg_temp.login(:super);
+select pg_temp.ok(public.reconcile_payment('a8000000-0000-4000-8000-000000000001', :pay, 'RECEIVED', 'PRUEBA visto') ->> 'result' = 'RECEIVED',
+    'la supervisora concilia el cobro del dueño');
+reset role;
+set session_replication_role = replica;
+delete from public.payment_reconciliation where payment_id = :pay;
+update public.payment set user_id = :super where id = :pay;
+set session_replication_role = origin;
+set role authenticated;
+select pg_temp.throws(format('select public.reconcile_payment(%L, %L, %L, %L)', 'a8000000-0000-4000-8000-000000000002', :pay, 'RECEIVED', 'PRUEBA mío'),
+    'la supervisora no concilia su propio cobro', '42501');
+reset role;
+set session_replication_role = replica;
+update public.payment set user_id = :owner where id = :pay;
+set session_replication_role = origin;
+set role authenticated;
+select pg_temp.login(:owner);
+select pg_temp.ok(public.reconcile_payment('a8000000-0000-4000-8000-000000000003', :pay, 'RECEIVED', 'PRUEBA mío') ->> 'result' = 'RECEIVED',
+    'el dueño concilia su propio cobro (acceso total, 15-12-2026)');
 reset role;
 
 -- ───────────────────────── Sin sesión ─────────────────────────
