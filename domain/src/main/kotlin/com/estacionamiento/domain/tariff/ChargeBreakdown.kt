@@ -30,6 +30,16 @@ object ChargeBreakdown {
         TariffMode.FLAT -> "${currency.format(p.unitPrice)} por estancia"
     }
 
+    /**
+     * Minutos de cortesía para los tickets impresos (entrada y salida); null si la tarifa no
+     * tiene. «Cortesia: 10 min sin costo» o «Cortesia: 10 min (se descuentan)».
+     */
+    fun graceText(p: TariffParams): String? = if (p.graceMinutes <= 0) null else
+        "Cortesia: ${p.graceMinutes} min " + when (p.graceMode) {
+            com.estacionamiento.domain.model.GraceMode.FREE_WITHIN_THEN_FULL -> "sin costo"
+            com.estacionamiento.domain.model.GraceMode.ALWAYS_DEDUCTED -> "(se descuentan)"
+        }
+
     /** «hasta 20 min $500, hasta 40 min $800». */
     fun describeTiers(p: TariffParams, currency: CurrencySpec): String =
         p.tiers.joinToString(", ") { "hasta ${DurationFormat.minutes(it.upToMinutes.toLong())} ${currency.format(it.price)}" }

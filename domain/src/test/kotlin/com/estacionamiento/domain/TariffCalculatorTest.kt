@@ -239,4 +239,13 @@ class TariffCalculatorTest {
         assertNull(PaymentRules.validate(Money.ZERO, Money.ZERO, Money.ZERO, false))
         assertFalse(PaymentRules.validate(Money(1500), Money(1500), Money(1), true) == null)
     }
+
+    @Test
+    fun graceTextForPrintedTickets() {
+        assertNull(ChargeBreakdown.graceText(blocks))
+        assertEquals("Cortesia: 10 min sin costo",
+            ChargeBreakdown.graceText(blocks.copy(graceMinutes = 10, graceMode = GraceMode.FREE_WITHIN_THEN_FULL)))
+        assertEquals("Cortesia: 10 min (se descuentan)",
+            ChargeBreakdown.graceText(blocks.copy(graceMinutes = 10, graceMode = GraceMode.ALWAYS_DEDUCTED)))
+    }
 }

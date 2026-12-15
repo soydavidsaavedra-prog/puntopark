@@ -206,6 +206,7 @@ class PrintService(
                             tariffDescription = ChargeBreakdown.describeTariff(params, currency),
                             copyNumber = job.copyNumber,
                             printedAt = fmt(time.nowMillis()),
+                            grace = ChargeBreakdown.graceText(params),
                         )
                     )
                 )
@@ -227,6 +228,7 @@ class PrintService(
                             method = payments.lastOrNull()?.methodName,
                             balance = if (balance > 0) currency.format(Money(balance)) else null,
                             printedAt = fmt(time.nowMillis()),
+                            grace = runCatching { ChargeBreakdown.graceText(TariffSnapshotCodec.decode(stay.tariffSnapshot)) }.getOrNull(),
                         )
                     )
                 )
