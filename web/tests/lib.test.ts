@@ -233,7 +233,9 @@ describe("decisiones", () => {
     expect(mayDecide("OWNER", "yo", req, new Set()).ok).toBe(true);
     expect(mayDecide("SUPERVISOR", "yo", req, new Set()).ok).toBe(false);
     expect(mayDecide("SUPERVISOR", "yo", req, new Set(["PAYMENT_VOID"])).ok).toBe(true);
-    expect(mayDecide("OWNER", "otra", req, new Set())).toEqual({ ok: false, reason: "Es tu propia solicitud: la decide otra persona." });
+    // Acceso total: el dueño decide también lo que pidió; la supervisora, no.
+    expect(mayDecide("OWNER", "otra", req, new Set())).toEqual({ ok: true });
+    expect(mayDecide("SUPERVISOR", "otra", req, new Set(["PAYMENT_VOID"]))).toEqual({ ok: false, reason: "Es tu propia solicitud: la decide otra persona o el dueño." });
     expect(mayDecide("OWNER", "yo", { ...req, status: "AUTHORIZED" }, new Set()).ok).toBe(false);
   });
   it("la salida con saldo la decide solo el dueño, aunque una regla diga otra cosa", () => {
@@ -344,8 +346,11 @@ describe("retiros, gastos y conciliación", () => {
     expect(mayReviewMovement("OWNER", me, m, { flagged: false, reviewed: false }).ok).toBe(false);
     expect(mayReviewMovement("OWNER", me, m, { flagged: true, reviewed: true }).ok).toBe(false);
     expect(mayReviewMovement("EMPLOYEE", me, m, { flagged: true, reviewed: false }).ok).toBe(false);
-    expect(mayReviewMovement("OWNER", me, { user_id: me, submitted_by: other }, { flagged: true, reviewed: false }).ok).toBe(false);
-    expect(mayReviewMovement("OWNER", me, { user_id: null, submitted_by: me }, { flagged: true, reviewed: false }).ok).toBe(false);
+    // Acceso total: el dueño revisa también lo suyo; la supervisora, no.
+    expect(mayReviewMovement("OWNER", me, { user_id: me, submitted_by: other }, { flagged: true, reviewed: false }).ok).toBe(true);
+    expect(mayReviewMovement("OWNER", me, { user_id: null, submitted_by: me }, { flagged: true, reviewed: false }).ok).toBe(true);
+    expect(mayReviewMovement("SUPERVISOR", me, { user_id: me, submitted_by: other }, { flagged: true, reviewed: false }).ok).toBe(false);
+    expect(mayReviewMovement("SUPERVISOR", me, { user_id: null, submitted_by: me }, { flagged: true, reviewed: false }).ok).toBe(false);
   });
 
   it("la conciliación sigue el orden del servidor", () => {
@@ -356,7 +361,9 @@ describe("retiros, gastos y conciliación", () => {
     expect(mayReconcile("OWNER", me, p, [{ result: "NOT_RECEIVED" }, { result: "RECEIVED" }]).ok).toBe(false);
     expect(mayReconcile("OWNER", me, { ...p, verification: "CASH_RECEIVED" }, []).ok).toBe(false);
     expect(mayReconcile("OWNER", me, { ...p, status: "VOIDED" }, []).ok).toBe(false);
-    expect(mayReconcile("OWNER", me, { ...p, user_id: me }, []).ok).toBe(false);
+    // Acceso total: el dueño concilia también sus cobros; la supervisora, no.
+    expect(mayReconcile("OWNER", me, { ...p, user_id: me }, []).ok).toBe(true);
+    expect(mayReconcile("SUPERVISOR", me, { ...p, user_id: me }, []).ok).toBe(false);
     expect(mayReconcile("EMPLOYEE", me, p, []).ok).toBe(false);
   });
 

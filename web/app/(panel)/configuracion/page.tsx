@@ -119,7 +119,7 @@ export default async function Settings() {
                         fields={{ type: t, supervisor: supervisor ? "false" : "true" }}
                         trigger={supervisor ? "Solo el dueño" : "Permitir a la supervisora"}
                         title={`${requestType(t).text}: ${supervisor ? "solo el dueño decide" : "la supervisora también decide"}`}
-                        description="Vale para las solicitudes pendientes y las nuevas. Queda registrado con tu nombre y la hora. Nadie decide su propia solicitud."
+                        description="Vale para las solicitudes pendientes y las nuevas. Queda registrado con tu nombre y la hora. La supervisora no decide sus propias solicitudes."
                         confirm="Guardar"
                       />
                     </Td>

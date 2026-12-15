@@ -49,8 +49,9 @@ export function mayDecide(
 ): { ok: true } | { ok: false; reason: string } {
   if (request.status === "EXPIRED") return { ok: false, reason: "Venció sin decisión: el teléfono tiene que pedirla de nuevo." };
   if (request.status !== "PENDING_AUTHORIZATION") return { ok: false, reason: "Ya fue decidida." };
-  if (request.requested_by === userId) return { ok: false, reason: "Es tu propia solicitud: la decide otra persona." };
+  // El dueño decide todo, también lo que pidió él mismo (acceso total).
   if (role === "OWNER") return { ok: true };
+  if (request.requested_by === userId) return { ok: false, reason: "Es tu propia solicitud: la decide otra persona o el dueño." };
   if (role === "SUPERVISOR" && supervisorTypes.has(request.request_type) && !OWNER_ONLY_REQUEST_TYPES.includes(request.request_type)) {
     return { ok: true };
   }
@@ -97,7 +98,9 @@ export function mayReviewMovement(
   if (!state.flagged) return { ok: false, reason: "No está en revisión." };
   if (state.reviewed) return { ok: false, reason: "Ya fue revisado." };
   if (!STAFF.has(role)) return { ok: false, reason: "Lo revisa la supervisora o el dueño." };
-  if (movement.submitted_by === userId || movement.user_id === userId) return { ok: false, reason: "Es tu propio movimiento: lo revisa otra persona." };
+  // El dueño revisa también lo suyo (acceso total); la supervisora, no.
+  if (role !== "OWNER" && (movement.submitted_by === userId || movement.user_id === userId))
+    return { ok: false, reason: "Es tu propio movimiento: lo revisa otra persona o el dueño." };
   return { ok: true };
 }
 
@@ -111,7 +114,8 @@ export function mayReconcile(
   if (payment.status !== "CONFIRMED" || payment.verification !== "DECLARED_UNVERIFIED") return { ok: false, reason: "No es un pago electrónico por conciliar." };
   if (done.some((d) => d.result === "RECEIVED")) return { ok: false, reason: "Ya conciliado como recibido." };
   if (!STAFF.has(role)) return { ok: false, reason: "Lo concilia la supervisora o el dueño." };
-  if (payment.user_id === userId) return { ok: false, reason: "Es tu propio cobro: lo concilia otra persona." };
+  // El dueño concilia también sus cobros (acceso total); la supervisora, no.
+  if (role !== "OWNER" && payment.user_id === userId) return { ok: false, reason: "Es tu propio cobro: lo concilia otra persona o el dueño." };
   // Después de «no recibido» solo cabe «recibido» (el dinero llegó tarde).
   return { ok: true, results: done.some((d) => d.result === "NOT_RECEIVED") ? ["RECEIVED"] : ["RECEIVED", "NOT_RECEIVED"] };
 }
