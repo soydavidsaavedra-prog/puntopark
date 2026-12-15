@@ -45,9 +45,9 @@ export const MODULES: readonly PanelModule[] = [
     note: "Consulta de cajas por fecha de apertura o cierre, con el reporte de cierre y el arqueo de efectivo y tarjeta. Abrir y cerrar caja se hace en la app.",
   },
   {
-    key: "tarifas", href: "/tarifas", label: "Tarifas y modalidades", status: "parcial",
+    key: "tarifas", href: "/tarifas", label: "Tarifas y modalidades", status: "real",
     scope: { OWNER: "completo", SUPERVISOR: "completo" },
-    note: "Consulta. Las tarifas se editan en la app con la cuenta del dueño.",
+    note: "El dueño cambia aquí tarifas, tramos, cortesía y medios de pago; los teléfonos los descargan solos. La supervisora solo consulta.",
   },
   {
     key: "autorizaciones", href: "/autorizaciones", label: "Solicitudes de autorización", status: "real",

@@ -216,7 +216,7 @@ class SupabaseAccountGateway(
                 Columns.list(
                     "tariff_id", "version", "mode", "unit_price_clp", "unit_minutes", "fraction_minutes",
                     "grace_minutes", "grace_mode", "max_amount_clp", "max_window_minutes", "rounding_step",
-                    "rounding", "valid_from", "valid_to",
+                    "rounding", "valid_from", "valid_to", "tiers",
                 ),
             ).data,
             methods = client.from("payment_method").select(Columns.list("id", "name", "kind", "active", "sort_order")).data,

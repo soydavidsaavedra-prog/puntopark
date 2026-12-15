@@ -108,6 +108,14 @@ SQL Editor → New query → pegar **todo** `supabase/cliente/2_dueno_y_configur
 Debe mostrar una fila con el nombre del dueño, su correo, rol `OWNER` y los medios de pago.
 Se puede volver a pegar sin riesgo: si el dueño ya existe, no cambia nada.
 
+### 2.5b Tarifas desde el panel (si `configDesdePanel` es `true`)
+
+Pegar `supabase/cliente/3_dueno_acceso_total.sql` y luego `supabase/cliente/4_tarifas_desde_panel.sql`.
+El paso 4 crea la tarifa «General» del servidor (revisar los valores al final del archivo:
+están escritos a mano para cada cliente) y permite que el dueño cambie tarifas, tramos,
+cortesía y medios de pago en el panel («Tarifas y modalidades»). Los teléfonos los descargan
+solos y en la app quedan de solo lectura. Se puede volver a pegar sin riesgo.
+
 ### 2.6 Datos para la app y el panel
 
 En **Project Settings → API Keys** (o el botón **Connect**):

@@ -14,6 +14,7 @@ import com.estacionamiento.domain.config.ServerConfigRules
 import com.estacionamiento.domain.model.PaymentMethodKind
 import com.estacionamiento.domain.model.TariffMode
 import com.estacionamiento.domain.sync.OperationPayloads
+import com.estacionamiento.domain.tariff.TariffTier
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
@@ -128,6 +129,26 @@ class AccessAndConfigTest {
         // Misma información, otro orden: misma huella. Otro contenido: otra huella.
         assertEquals(c.fingerprint, ServerConfigParser.parse(tariffs, versions.reversedRows(), methods).fingerprint)
         assertNotEquals(c.fingerprint, ServerConfigParser.parse(tariffs, versions.replace("\"unit_price_clp\":1000", "\"unit_price_clp\":1100"), methods).fingerprint)
+    }
+
+    @Test
+    fun tiersFromTheServerAreReadValidatedAndPartOfTheFingerprint() {
+        val general = """[{"id":"7a000000-0000-4000-8000-0000000000b1","name":"General","active":true}]"""
+        fun version(tiers: String) = """[{"tariff_id":"7a000000-0000-4000-8000-0000000000b1","version":1,"mode":"PER_BLOCK",
+            "unit_price_clp":500,"unit_minutes":20,"fraction_minutes":20,"grace_minutes":2,"grace_mode":"ALWAYS_DEDUCTED",
+            "max_amount_clp":null,"max_window_minutes":null,"rounding_step":1,"rounding":"UP",
+            "valid_from":"2026-12-14T00:00:00+00:00","valid_to":null$tiers}]"""
+        val withTiers = version(""","tiers":[{"up_to_minutes":20,"price_clp":500},{"up_to_minutes":40,"price_clp":800},{"up_to_minutes":60,"price_clp":1500}]""")
+        val c = ServerConfigParser.parse(general, withTiers, methods)
+        assertEquals("20=500, 40=800, 60=1500", TariffTier.format(c.tariffs.single().params.tiers))
+        // Un servidor sin la columna (o con la lista vacía) es una tarifa sin tramos, con la huella de siempre.
+        val none = ServerConfigParser.parse(general, version(""), methods)
+        assertTrue(none.tariffs.single().params.tiers.isEmpty())
+        assertEquals(none.fingerprint, ServerConfigParser.parse(general, version(""","tiers":[]"""), methods).fingerprint)
+        assertNotEquals(none.fingerprint, c.fingerprint)
+        assertNotEquals(c.fingerprint, ServerConfigParser.parse(general, withTiers.replace("\"price_clp\":800", "\"price_clp\":900"), methods).fingerprint)
+        rejects(general, withTiers.replace("\"up_to_minutes\":40", "\"up_to_minutes\":10"), methods, "menor a mayor")
+        rejects(general, version(""","tiers":"20=500""""), methods, "tiers")
     }
 
     @Test

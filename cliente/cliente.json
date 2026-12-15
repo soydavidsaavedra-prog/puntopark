@@ -18,6 +18,8 @@
 
   "envioObligatorio": true,
 
+  "configDesdePanel": true,
+
   "supabase": {
     "url": "https://cpgjsjcioopxgebssvrg.supabase.co",
     "publishableKey": "sb_publishable__KEv9A9MkdnsVTRCJW1Fog_7OKG4fTA"

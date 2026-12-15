@@ -39,7 +39,9 @@ import com.estacionamiento.domain.model.PaymentMethodKind
 import com.estacionamiento.domain.model.SpecialTicketMode
 import com.estacionamiento.domain.model.SyncOperationType
 import com.estacionamiento.domain.model.TariffMode
+import com.estacionamiento.domain.model.TariffQuickMode
 import com.estacionamiento.domain.tariff.TariffParams
+import com.estacionamiento.domain.tariff.TariffTier
 import kotlinx.coroutines.test.runTest
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -217,6 +219,48 @@ class AccountsConfigRestoreTest {
         assertEquals(2, v2.version)
         assertEquals(2, v2.remoteVersion)
         assertEquals(1, db.operationLogDao().latest(50).count { it.type == OperationType.CONFIG_DOWNLOADED && it.details.contains("tarifas_cambiadas=1") })
+    }
+
+    @Test
+    fun theServerGeneralTariffTakesOverThePhoneOneWithItsTiersAndButton() = runTest {
+        val repo = ConfigRepository(db, clock)
+        val local = hourly.copy(name = "General", unitMinutes = 20, fractionMinutes = 20, unitPrice = Money(500),
+            quickMode = TariffQuickMode.GENERAL)
+        val localId = (TariffRepository(db, clock).save(null, local) as AppResult.Ok).value
+        val g = "7a000000-0000-4000-8000-0000000000c1"
+        val tiers = listOf(TariffTier(20, Money(500)), TariffTier(40, Money(800)), TariffTier(60, Money(1500)))
+        val st = ServerTariff(
+            remoteId = g, name = "General", active = true, version = 1,
+            params = local.copy(quickMode = null, graceMinutes = 2, graceMode = GraceMode.ALWAYS_DEDUCTED, tiers = tiers, version = 1),
+            validFrom = now - 1, validTo = null,
+        )
+        val methods = listOf(ServerPaymentMethod("7b000000-0000-4000-8000-0000000000b1", "Efectivo prueba", PaymentMethodKind.CASH, true, 0))
+        val plan = (repo.apply(config(listOf(st), methods), "CLP") as AppResult.Ok).value
+        assertEquals(0, plan.newTariffs)
+        val linked = db.tariffDao().getById(localId)!!
+        assertEquals(g, linked.remoteUuid)
+        assertEquals(TariffQuickMode.GENERAL, linked.quickMode)
+        assertEquals("20=500, 40=800, 60=1500", linked.tiers)
+        assertEquals(2, linked.graceMinutes)
+        assertEquals(1, db.tariffDao().getAll().count { it.name == "General" })
+
+        // Un cambio de tramos en el panel llega como versión nueva.
+        val st2 = st.copy(version = 2, params = st.params.copy(tiers = tiers.dropLast(1), version = 2))
+        assertEquals(1, (repo.apply(config(listOf(st2), methods), "CLP") as AppResult.Ok).value.updatedTariffs)
+        assertEquals("20=500, 40=800", db.tariffDao().getById(localId)!!.tiers)
+    }
+
+    @Test
+    fun aNewServerGeneralTariffGetsTheGeneralButtonIfFree() = runTest {
+        val repo = ConfigRepository(db, clock)
+        val g = "7a000000-0000-4000-8000-0000000000c2"
+        val st = ServerTariff(
+            remoteId = g, name = "General", active = true, version = 1,
+            params = hourly.copy(name = "General", version = 1), validFrom = now - 1, validTo = null,
+        )
+        val methods = listOf(ServerPaymentMethod("7b000000-0000-4000-8000-0000000000b1", "Efectivo prueba", PaymentMethodKind.CASH, true, 0))
+        assertEquals(1, (repo.apply(config(listOf(st), methods), "CLP") as AppResult.Ok).value.newTariffs)
+        assertEquals(TariffQuickMode.GENERAL, db.tariffDao().getAll().single { it.remoteUuid == g }.quickMode)
     }
 
     @Test

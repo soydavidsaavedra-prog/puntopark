@@ -39,6 +39,7 @@ import com.estacionamiento.app.data.sync.SyncOutbox
 import com.estacionamiento.app.data.sync.SyncSettings
 import com.estacionamiento.app.data.sync.SyncTrigger
 import com.estacionamiento.app.data.sync.WorkManagerBackgroundSync
+import com.estacionamiento.app.feature.account.ConfigDownload
 import com.estacionamiento.app.printer.BluetoothAccess
 import com.estacionamiento.app.printer.PrintService
 import com.estacionamiento.app.printer.PrinterSession
@@ -125,6 +126,11 @@ class AppContainer(context: Context, val time: TimeSource = TimeSource.SYSTEM) {
     /** Lectura de la configuración del servidor con la sesión abierta. */
     val configGateway: ConfigGateway? get() = accountGateway
 
+    /** Descarga automática de la configuración (ver [ConfigDownload.runAutomatic]). */
+    private val autoConfig: ConfigDownload? by lazy {
+        accountGateway?.let { ConfigDownload(it, configRepository, settingsRepository) }
+    }
+
     /**
      * Perfiles habilitados en este teléfono: la sesión propia de cada persona y la huella de su
      * PIN, cifradas con una clave del Android Keystore (fuera de Room, preferencias y respaldos).
@@ -168,7 +174,11 @@ class AppContainer(context: Context, val time: TimeSource = TimeSource.SYSTEM) {
         transportFactory = { accountGateway?.syncTransport(deviceName) },
         background = WorkManagerBackgroundSync(context.applicationContext),
         othersFactory = { otherAuthorsTransports() },
-        afterPass = { quickAccess?.releaseSent() },
+        afterPass = {
+            quickAccess?.releaseSent()
+            // Tarifas y medios de pago los cambia el dueño en el panel: el teléfono los baja solo.
+            if (Cliente.CONFIG_DESDE_PANEL) autoConfig?.runAutomatic(time.nowMillis())
+        },
         authorizations = authorizationRepository,
         alwaysOn = Cliente.ENVIO_OBLIGATORIO,
     )
