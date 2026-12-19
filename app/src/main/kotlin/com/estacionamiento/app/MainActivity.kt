@@ -20,6 +20,8 @@ class MainActivity : ComponentActivity() {
         enableEdgeToEdge()
         // En el hilo principal: si el envío está activado, crea el cliente de Supabase y lo arranca.
         lifecycleScope.launch { runCatching { container.syncController.applySetting() } }
+        // Vehículos de los otros teléfonos (cada uno con su impresora y su operador).
+        runCatching { container.startSharedStays() }
         setContent {
             CompositionLocalProvider(LocalAppContainer provides container) {
                 EstacionamientoTheme { AppRoot() }
@@ -40,6 +42,7 @@ class MainActivity : ComponentActivity() {
         super.onStart()
         val since = container.backgroundSince
         container.backgroundSince = 0L
+        container.sharedStaysPoller.poke()
         val qa = container.quickAccess ?: return
         if (since > 0 && SystemClock.elapsedRealtime() - since > LOCK_AFTER_MS && qa.unlocked.value != null) {
             lifecycleScope.launch { runCatching { qa.lock("segundo_plano") } }
