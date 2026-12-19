@@ -244,6 +244,22 @@ class QuickAccess(
     }
 
     /**
+     * Retoma, sin pedir el PIN, a quien tiene la caja abierta en este teléfono (la app se
+     * cerró o pasó a segundo plano). Solo si su perfil sigue habilitado aquí con su sesión y no
+     * debe cambiar el PIN; si no, devuelve false y hay que entrar con PIN como siempre.
+     */
+    suspend fun resume(userId: String, method: UnlockMethod): Boolean {
+        _unlocked.value?.let { return it == userId }
+        val p = withContext(work) { vault.profile(userId) } ?: return false
+        if (!p.hasSession || p.sendOnly || p.mustChangePin) return false
+        val json = withContext(work) { vault.session(userId) } ?: return false
+        _pinChangeRequired.value = false
+        activate(userId, p.displayName, p.role, json, method)
+        scope.launch { verifyOnline(userId) }
+        return true
+    }
+
+    /**
      * Cierra la sesión operativa: vuelve a la selección de perfil. No cierra la caja ni borra
      * la sesión guardada; las operaciones ya registradas conservan a su autor.
      */

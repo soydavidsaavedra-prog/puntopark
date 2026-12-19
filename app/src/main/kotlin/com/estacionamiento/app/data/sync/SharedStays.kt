@@ -5,9 +5,11 @@ import androidx.room.withTransaction
 import com.estacionamiento.app.account.RemoteStay
 import com.estacionamiento.app.account.SharedStaysGateway
 import com.estacionamiento.app.account.parseActiveRefs
+import com.estacionamiento.app.account.parsePausedStays
 import com.estacionamiento.app.account.parseRemoteStays
 import com.estacionamiento.app.data.db.AppDatabase
 import com.estacionamiento.app.data.db.StayEntity
+import com.estacionamiento.app.data.repository.PausedStays
 import com.estacionamiento.core.TimeSource
 import com.estacionamiento.domain.model.PrintStatus
 import com.estacionamiento.domain.model.StayStatus
@@ -54,6 +56,8 @@ class SharedStays(
     private val db: AppDatabase,
     private val outbox: SyncOutbox,
     private val time: TimeSource,
+    /** Anulaciones en curso pedidas en otros teléfonos (null en pruebas que no las usan). */
+    private val paused: PausedStays? = null,
     private val gateway: () -> SharedStaysGateway?,
 ) {
     private val mutex = Mutex()
@@ -69,6 +73,7 @@ class SharedStays(
     suspend fun runOnce(): SharedStaysReport = mutex.withLock {
         val gw = gateway() ?: return SharedStaysReport()
         val active = parseActiveRefs(gw.fetchActiveIdsJson())
+        refreshPaused(gw)
         val myDevice = outbox.deviceId()
         val activeIds = active.mapTo(HashSet()) { it.uuid }
 
@@ -114,6 +119,21 @@ class SharedStays(
             }
         }
         SharedStaysReport(imported, closed, removed)
+    }
+
+    /**
+     * Anulaciones en curso de todos los teléfonos (paso 5 del servidor). Si el servidor aún no
+     * lo tiene o falla, se deja lo último que se supo: no detiene la lectura de vehículos.
+     */
+    private suspend fun refreshPaused(gw: SharedStaysGateway) {
+        val holder = paused ?: return
+        try {
+            holder.setRemote(parsePausedStays(gw.fetchPausedJson()))
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            // Sin el paso 5 o sin red: se sigue con lo último que se supo.
+        }
     }
 
     /** Copia las activas de otros teléfonos que aún no están aquí. */

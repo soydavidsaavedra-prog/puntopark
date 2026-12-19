@@ -6,7 +6,7 @@ import { oneOf, pageOf, PAGE_SIZE, plateQuery, STAY_MODE, STAY_STATUS, withParam
 import { formatClp, formatDateTime, formatDuration } from "@/lib/format";
 import { stayStatus, stayType } from "@/lib/labels";
 import { isFiltered, periodParams, readPeriod } from "@/lib/period";
-import { listStays } from "@/lib/queries";
+import { listStays, pausedStays } from "@/lib/queries";
 import { describeSnapshot, parseSnapshot, quickModeLabel } from "@/lib/snapshot";
 import { createClient } from "@/lib/supabase/server";
 
@@ -39,7 +39,9 @@ export default async function Stays({ searchParams }: { searchParams: Search }) 
     range: { field: dateField === "salida" ? ("exit_at" as const) : ("entry_at" as const), from: period.from, to: period.to },
   };
   const supabase = await createClient();
-  const { data, problem } = await listStays(supabase, filters);
+  // Con la anulación pedida, el vehículo queda en pausa: fuera de «Dentro» y con el tiempo detenido.
+  const paused = (await pausedStays(supabase)).data;
+  const { data, problem } = await listStays(supabase, { ...filters, exclude: filters.status === "ACTIVE" ? [...paused.keys()] : [] });
   const now = new Date();
   const keep = { patente: filters.plate, estado: filters.status, modalidad: filters.mode, fecha: dateField === "entrada" ? undefined : dateField };
   const href = (page: number) => withParams("/estadias", { ...keep, ...periodParams(period), pagina: page > 1 ? page : undefined });
@@ -93,6 +95,7 @@ export default async function Stays({ searchParams }: { searchParams: Search }) 
           {data.rows.map((s) => {
             const snap = parseSnapshot(s.tariff_snapshot);
             const st = stayStatus(s.status);
+            const pausedAt = s.status === "ACTIVE" ? paused.get(s.id) : undefined;
             return (
               <tr key={s.id}>
                 <Td>
@@ -101,12 +104,15 @@ export default async function Stays({ searchParams }: { searchParams: Search }) 
                   {s.type !== "NORMAL" && <span className="block text-xs text-ink-soft">{stayType(s.type).text}</span>}
                 </Td>
                 <Td>
-                  <Badge tone={st.tone}>{st.text}</Badge>
+                  {pausedAt ? <Badge tone="warn">En pausa: anulación pedida</Badge> : <Badge tone={st.tone}>{st.text}</Badge>}
                   {s.void_reason && <span className="mt-1 block max-w-48 text-xs text-ink-soft">{s.void_reason}</span>}
                 </Td>
                 <Td className="whitespace-nowrap">{formatDateTime(s.entry_at)}</Td>
                 <Td className="whitespace-nowrap">{formatDateTime(s.exit_at)}</Td>
-                <Td className="whitespace-nowrap">{s.status === "VOIDED" ? "—" : formatDuration(s.entry_at, s.exit_at, now)}</Td>
+                <Td className="whitespace-nowrap">
+                  {s.status === "VOIDED" ? "—" : formatDuration(s.entry_at, s.exit_at ?? pausedAt ?? null, now)}
+                  {pausedAt && <span className="block text-xs text-ink-soft">Detenido desde {formatDateTime(pausedAt)}</span>}
+                </Td>
                 <Td>
                   {snap ? (
                     <>

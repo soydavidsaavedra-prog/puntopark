@@ -60,6 +60,8 @@ import com.estacionamiento.domain.tariff.TariffCalculator
 import com.estacionamiento.domain.tariff.TariffParams
 import com.estacionamiento.domain.tariff.TariffSnapshotCodec
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
 import org.json.JSONObject
 import kotlinx.coroutines.flow.combine
 
@@ -117,6 +119,10 @@ data class CheckoutReceipt(val stay: StayEntity, val payment: PaymentEntity?, va
 const val DUPLICATE_NEEDS_SUPERVISOR =
     "Esa matrícula ya está dentro. La excepción la registra la supervisora o el dueño con su sesión, con el motivo."
 
+/** Estancia con la anulación pedida (en pausa). */
+const val PAUSED_BY_VOID =
+    "Este vehículo tiene una anulación pedida: queda en pausa, sin cobro ni tiempo, hasta que la decidan en el panel. Si la rechazan, vuelve a la lista."
+
 /** Saldo pendiente sin autorización del dueño. */
 const val EXIT_WITH_BALANCE_NEEDS_OWNER =
     "La salida con saldo necesita la autorización del dueño: pídela en esta estancia («Pedir salida con saldo») o cobra el total."
@@ -135,6 +141,8 @@ class StayRepository(
     private val db: AppDatabase,
     private val time: TimeSource,
     private val outbox: SyncOutbox = SyncOutbox(db, time),
+    /** Anulaciones en curso pedidas en otros teléfonos (las informa el servidor). */
+    private val pausedElsewhere: StateFlow<Map<String, Long>> = MutableStateFlow(emptyMap()),
 ) {
     private val stays = db.stayDao()
 
@@ -147,10 +155,31 @@ class StayRepository(
      */
     val active: Flow<List<StayEntity>> = stays.observeActive()
 
-    /** [active] marcando las estancias que empezaron antes del turno abierto. */
-    val activeWithOrigin: Flow<List<ActiveStay>> = combine(stays.observeActive(), db.shiftDao().observeOpen()) { list, open ->
-        list.map { ActiveStay(it, fromEarlierShift = it.entryShiftRef == null || it.entryShiftRef != open?.uuid) }
+    /** uuid de estancia → desde cuándo su anulación está en curso (ver [PausedStays]). */
+    val pausedSince: Flow<Map<String, Long>> =
+        combine(db.authorizationRequestDao().observeOpenStayVoids(), pausedElsewhere) { local, remote -> PausedStays.merge(local, remote) }
+
+    /**
+     * [active] sin las anulaciones en pausa, marcando las estancias que empezaron antes del
+     * turno abierto. Una en pausa no cuenta como vehículo dentro ni sigue sumando tiempo.
+     */
+    val activeWithOrigin: Flow<List<ActiveStay>> = combine(stays.observeActive(), db.shiftDao().observeOpen(), pausedSince) { list, open, paused ->
+        list.filter { it.uuid !in paused }
+            .map { ActiveStay(it, fromEarlierShift = it.entryShiftRef == null || it.entryShiftRef != open?.uuid) }
     }
+
+    /** Vehículos con la anulación pedida: fuera de la lista, con el tiempo detenido. */
+    val paused: Flow<List<PausedStay>> = combine(stays.observeActive(), pausedSince) { list, paused ->
+        list.mapNotNull { s -> paused[s.uuid]?.let { PausedStay(s, maxOf(it, s.entryAt)) } }
+    }
+
+    /** Si la estancia tiene una anulación en curso, desde cuándo; si no, null. */
+    suspend fun pausedAt(stay: StayEntity): Long? =
+        PausedStays.merge(db.authorizationRequestDao().openStayVoids(), pausedElsewhere.value)[stay.uuid]
+
+    /** Con la anulación pedida no se cobra: queda en pausa hasta que la decidan. */
+    private suspend fun pausedError(stay: StayEntity): AppError? =
+        if (pausedAt(stay) == null) null else AppError.Conflict(PAUSED_BY_VOID)
 
     fun observe(id: Long): Flow<StayEntity?> = stays.observeById(id)
 
@@ -160,7 +189,9 @@ class StayRepository(
 
     suspend fun searchActiveByPlate(input: String): List<StayEntity> {
         val fragment = Plate.normalize(input)
-        return if (fragment.isEmpty()) emptyList() else stays.searchActiveByPlate(fragment)
+        if (fragment.isEmpty()) return emptyList()
+        val paused = PausedStays.merge(db.authorizationRequestDao().openStayVoids(), pausedElsewhere.value)
+        return stays.searchActiveByPlate(fragment).filter { it.uuid !in paused }
     }
 
     /**
@@ -286,6 +317,7 @@ class StayRepository(
     ): AppResult<CheckoutQuote> = storageCall("No se pudo calcular el importe") {
         val stay = stays.getById(stayId) ?: return@storageCall AppError.NotFound("La estancia no existe").err()
         checkActive(stay)?.let { return@storageCall it.err() }
+        pausedError(stay)?.let { return@storageCall it.err() }
         quoteFor(stay, exitAt, currency, choice)
     }
 
@@ -309,6 +341,7 @@ class StayRepository(
                 val stay = stays.getById(request.stayId)
                     ?: return@withTransaction AppError.NotFound("La estancia no existe").err()
                 checkActive(stay)?.let { return@withTransaction it.err() }
+                pausedError(stay)?.let { return@withTransaction it.err() }
                 val now = time.nowMillis()
                 if (request.exitAt > now + 60_000) {
                     return@withTransaction AppError.Validation("La hora de salida está en el futuro").err()

@@ -50,6 +50,24 @@ interface SharedStaysGateway {
 
     /** JSON (arreglo) de estas estancias, en cualquier estado (RLS decide cuáles se ven). */
     suspend fun fetchStaysJson(uuids: List<String>): String
+
+    /**
+     * JSON (arreglo de `{stay_id, requested_at}`) de las estancias dentro con una anulación en
+     * curso, de cualquier teléfono (`paused_stay_ids`, paso 5 del servidor).
+     */
+    suspend fun fetchPausedJson(): String = "[]"
+}
+
+/** uuid de estancia → hora (ms) en que se pidió anularla. Filas incompletas se saltan. */
+fun parsePausedStays(json: String): Map<String, Long> {
+    val rows = Json.parseToJsonElement(json) as? JsonArray
+        ?: throw IllegalArgumentException("La respuesta del servidor no es una lista")
+    return rows.mapNotNull { row ->
+        val o = row as? JsonObject ?: return@mapNotNull null
+        val id = o["stay_id"]?.jsonPrimitive?.contentOrNull ?: return@mapNotNull null
+        val at = o["requested_at"]?.jsonPrimitive?.contentOrNull?.let { runCatching { parseInstant(it) }.getOrNull() } ?: return@mapNotNull null
+        id to at
+    }.toMap()
 }
 
 /** Una estancia activa en el servidor: su id y el teléfono donde entró. */

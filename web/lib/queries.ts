@@ -56,6 +56,8 @@ export async function listStays(
   f: {
     page: number; plate: string; status: (typeof STAY_STATUS)[number]; mode: (typeof STAY_MODE)[number];
     range?: DateRange<"entry_at" | "exit_at">;
+    /** Estadías que no se listan (p. ej. en pausa por anulación). */
+    exclude?: string[];
   },
 ): Promise<Result<Paged<StayRow>>> {
   let q = supabase
@@ -70,6 +72,7 @@ export async function listStays(
   if (f.plate) q = q.ilike("plate", `%${f.plate}%`);
   q = inRange(q, f.range);
   if (f.status !== "todos") q = q.eq("status", f.status);
+  if (f.exclude?.length) q = q.not("id", "in", `(${f.exclude.join(",")})`);
   const m = modeFilter(f.mode);
   if (m && "like" in m) q = q.like("tariff_snapshot", m.like);
   if (m && "notLike" in m) q = q.not("tariff_snapshot", "like", m.notLike);
@@ -827,4 +830,37 @@ export async function previewBonus(supabase: SupabaseClient, versionId: string, 
   });
   if (isMissingOnServer(error)) return { available: false, data: null, problem: null };
   return { available: true, data: (data ?? null) as BonusPreview | null, problem: describeError(error) };
+}
+
+// ───────────────────────── Anulaciones en pausa (paso 5) ─────────────────────────
+
+/**
+ * Estadías dentro con una anulación pedida y sin decidir (o autorizada y sin aplicar): quedan
+ * en pausa, fuera de «vehículos dentro». id de estadía → hora en que se pidió. Sin el paso 5
+ * en el servidor, se calcula con las solicitudes que el personal ya puede leer.
+ */
+export async function pausedStays(supabase: SupabaseClient): Promise<Result<Map<string, string>>> {
+  const rpc = await supabase.rpc("paused_stay_ids");
+  if (!rpc.error) {
+    const rows = (rpc.data ?? []) as { stay_id: string; requested_at: string }[];
+    return { data: new Map(rows.map((r) => [r.stay_id, r.requested_at])), problem: null };
+  }
+  if (!isMissingOnServer(rpc.error)) return { data: new Map(), problem: describeError(rpc.error) };
+  const dayAgo = new Date(Date.now() - 24 * 3600 * 1000).toISOString();
+  const { data, error } = await supabase
+    .from("authorization_request")
+    .select("stay_id, requested_at, status, decided_at, stay:stay!authorization_request_stay_id_fkey(status)")
+    .eq("request_type", "STAY_VOID")
+    .in("status", ["PENDING_AUTHORIZATION", "AUTHORIZED"]);
+  if (error) return { data: new Map(), problem: describeError(error) };
+  const out = new Map<string, string>();
+  for (const r of (data ?? []) as unknown as {
+    stay_id: string; requested_at: string; status: string; decided_at: string | null; stay: { status: string } | null;
+  }[]) {
+    const since = r.status === "AUTHORIZED" ? r.decided_at : r.requested_at;
+    if (r.stay?.status !== "ACTIVE" || !since || since < dayAgo) continue;
+    const prev = out.get(r.stay_id);
+    if (!prev || r.requested_at < prev) out.set(r.stay_id, r.requested_at);
+  }
+  return { data: out, problem: null };
 }

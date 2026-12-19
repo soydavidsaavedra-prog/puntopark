@@ -318,6 +318,28 @@ class QuickAccessRoomTest {
     }
 
     @Test
+    fun withTheCashOpenTheAppResumesWithoutPin() = runTest {
+        enableTeam()
+        // Debe cambiar el PIN inicial: no se retoma sin PIN.
+        assertFalse(qa.resume(ana, UnlockMethod.PIN))
+        assertTrue(unlock(ana, "4826") is AccessResult.Ok)
+        assertTrue(qa.changeOwnPin("583927") is AccessResult.Ok)
+        assertTrue(shifts.openShift(Money(10_000)) is AppResult.Ok)
+
+        // La app se cerró: nadie desbloqueado en memoria; se retoma su sesión sin PIN.
+        qa.lock("prueba")
+        server.active = null
+        assertTrue(qa.resume(ana, UnlockMethod.PIN))
+        assertEquals(ana, qa.unlocked.value)
+        assertEquals(ana, member()!!.userId)
+        assertEquals(ana, server.active)
+        assertEquals(UnlockMethod.PIN, db.unlockMethod())
+        assertNull(db.operatingError(Permission.CHECKOUT))
+        // Otro perfil no se cuela si ya hay alguien.
+        assertFalse(qa.resume(bea, UnlockMethod.PIN))
+    }
+
+    @Test
     fun aDeactivatedWorkerCannotEnterAndHistoryKeepsTheirName() = runTest {
         enableTeam()
         assertTrue(unlock(ana, "4826") is AccessResult.Ok)

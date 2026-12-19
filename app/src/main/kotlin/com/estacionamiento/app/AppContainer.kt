@@ -21,6 +21,8 @@ import com.estacionamiento.app.data.repository.AgreementRepository
 import com.estacionamiento.app.data.repository.BackupRepository
 import com.estacionamiento.app.data.repository.ConfigRepository
 import com.estacionamiento.app.data.repository.OperatorRepository
+import com.estacionamiento.app.data.repository.operatorRef
+import com.estacionamiento.app.data.repository.unlockMethod
 import com.estacionamiento.app.data.repository.RestoreRepository
 import com.estacionamiento.app.data.repository.DashboardRepository
 import com.estacionamiento.app.data.repository.ReportRepository
@@ -73,13 +75,15 @@ class AppContainer(context: Context, val time: TimeSource = TimeSource.SYSTEM) {
 
     val database: AppDatabase = AppDatabase.build(context.applicationContext)
     val settingsRepository = SettingsRepository(database, time)
-    val dashboardRepository = DashboardRepository(database)
+    val dashboardRepository by lazy { DashboardRepository(database, stayRepository.pausedSince) }
     val tariffRepository = TariffRepository(database, time)
     val paymentMethodRepository = PaymentMethodRepository(database, time)
     val defaultsRepository = com.estacionamiento.app.data.repository.DefaultsRepository(database, time, tariffRepository, paymentMethodRepository)
     /** Cola local de operaciones; [syncController] la envía al servidor cuando se activa. */
     val syncOutbox = SyncOutbox(database, time)
-    val stayRepository = StayRepository(database, time, syncOutbox)
+    /** Anulaciones pedidas en otros teléfonos: esas estancias quedan en pausa aquí también. */
+    val pausedStays = com.estacionamiento.app.data.repository.PausedStays()
+    val stayRepository = StayRepository(database, time, syncOutbox, pausedStays.remote)
     /** Solicitudes de autorización (anular, corregir matrícula, anular pago); se aplican solo autorizadas. */
     val authorizationRepository = com.estacionamiento.app.data.repository.AuthorizationRepository(database, time, stayRepository, syncOutbox)
     val vehicleTypeRepository = VehicleTypeRepository(database, time)
@@ -230,7 +234,7 @@ class AppContainer(context: Context, val time: TimeSource = TimeSource.SYSTEM) {
      * lo que registraron los demás (ver [SharedStays]). Solo con la app a la vista, alguien
      * desbloqueado y el envío activo; sin red no hace nada y la operación sigue igual.
      */
-    val sharedStays = SharedStays(database, syncOutbox, time) { accountGateway }
+    val sharedStays = SharedStays(database, syncOutbox, time, pausedStays) { accountGateway }
     val sharedStaysPoller = SharedStaysPoller(
         scope = appScope,
         shouldRun = {
@@ -276,9 +280,36 @@ class AppContainer(context: Context, val time: TimeSource = TimeSource.SYSTEM) {
         }
     }
 
+    private lateinit var startup: kotlinx.coroutines.Job
+
+    /**
+     * Quien quedó identificado y tiene la caja abierta en este teléfono (la abrió él), o null.
+     * Mientras la caja siga abierta no se le pide el PIN al volver a la app.
+     */
+    suspend fun openShiftOperator(): String? {
+        val ref = database.operatorRef() ?: return null
+        return ref.takeIf { database.shiftDao().open()?.userRef == it }
+    }
+
+    /**
+     * Al abrir la app: si quien tenía la caja abierta sigue identificado, retoma su sesión sin
+     * PIN. Llamar en el hilo principal (crea el cliente de Supabase). Si no se puede, vuelve a
+     * la selección de perfil como siempre.
+     */
+    suspend fun resumeOpenShiftOperator() {
+        startup.join()
+        val userId = openShiftOperator() ?: return
+        val qa = quickAccess
+        val ok = qa != null && runCatching { qa.resume(userId, database.unlockMethod()) }.getOrDefault(false)
+        if (!ok) runCatching { operatorRepository.clear("inicio_de_la_app") }
+    }
+
     init {
-        // Nadie queda identificado al arrancar: se elige perfil y se ingresa el PIN otra vez.
-        appScope.launch { runCatching { operatorRepository.clear("inicio_de_la_app") } }
+        // Al arrancar se elige perfil y se ingresa el PIN otra vez, salvo quien tiene la caja
+        // abierta en este teléfono: lo retoma [resumeOpenShiftOperator] sin pedir el PIN.
+        startup = appScope.launch {
+            runCatching { if (openShiftOperator() == null) operatorRepository.clear("inicio_de_la_app") }
+        }
         // Versiones anteriores guardaban la sesión en preferencias, sin cifrar: se borra.
         appScope.launch { runCatching { SettingsSessionManager().deleteSession() } }
         appScope.launch { runCatching { printService.recoverInterrupted() } }

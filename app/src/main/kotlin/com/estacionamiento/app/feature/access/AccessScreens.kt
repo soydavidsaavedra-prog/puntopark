@@ -1,5 +1,6 @@
 package com.estacionamiento.app.feature.access
 
+import com.estacionamiento.app.ui.components.SecretField
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -37,7 +38,6 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
-import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -383,11 +383,7 @@ private fun PasswordEntry(vm: AccessViewModel, p: VaultProfile?) {
             value = vm.email, onValueChange = { vm.email = it }, label = { Text("Correo") }, singleLine = true,
             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email), modifier = Modifier.fillMaxWidth(),
         )
-        OutlinedTextField(
-            value = vm.password, onValueChange = { vm.password = it }, label = { Text("Contraseña") }, singleLine = true,
-            visualTransformation = PasswordVisualTransformation(),
-            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password), modifier = Modifier.fillMaxWidth(),
-        )
+        SecretField(vm.password, { vm.password = it }, "Contraseña", Modifier.fillMaxWidth())
         Button(onClick = vm::submitPassword, enabled = !vm.busy, modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp)) { Text("Entrar") }
         if (vm.busy) CircularProgressIndicator(Modifier.align(Alignment.CenterHorizontally))
         OutlinedButton(onClick = vm::cancel, modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp)) { Text("Cancelar") }
@@ -438,16 +434,8 @@ fun PinForm(pin: String, onPin: (String) -> Unit, confirm: String, onConfirm: (S
     )
     error?.let { Banner(it, BannerKind.ERROR) }
     val digits: (String) -> String = { it.filter(Char::isDigit).take(PinPolicy.MAX_LENGTH) }
-    OutlinedTextField(
-        value = pin, onValueChange = { onPin(digits(it)) }, label = { Text("PIN nuevo") }, singleLine = true,
-        visualTransformation = PasswordVisualTransformation(),
-        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword), modifier = Modifier.fillMaxWidth(),
-    )
-    OutlinedTextField(
-        value = confirm, onValueChange = { onConfirm(digits(it)) }, label = { Text("Repite el PIN") }, singleLine = true,
-        visualTransformation = PasswordVisualTransformation(),
-        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword), modifier = Modifier.fillMaxWidth(),
-    )
+    SecretField(pin, { onPin(digits(it)) }, "PIN nuevo", Modifier.fillMaxWidth(), KeyboardType.NumberPassword)
+    SecretField(confirm, { onConfirm(digits(it)) }, "Repite el PIN", Modifier.fillMaxWidth(), KeyboardType.NumberPassword)
 }
 
 /** Quien entró con el PIN inicial del dueño elige el suyo antes de operar. */

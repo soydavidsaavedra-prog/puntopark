@@ -5,6 +5,7 @@ import androidx.test.core.app.ApplicationProvider
 import com.estacionamiento.app.account.SharedStaysGateway
 import com.estacionamiento.app.account.parseActiveRefs
 import com.estacionamiento.app.account.parseInstant
+import com.estacionamiento.app.account.parsePausedStays
 import com.estacionamiento.app.account.parseRemoteStays
 import com.estacionamiento.app.data.TestSession
 import com.estacionamiento.app.data.db.AppDatabase
@@ -135,6 +136,10 @@ class SharedStaysTest {
         // Formato con espacio y microsegundos, por si acaso.
         assertEquals(1_700_000_000_123L, parseInstant("2023-11-14 22:13:20.123456+00:00"))
         assertEquals(listOf("a" to "b"), parseActiveRefs("""[{"id":"a","entry_device_id":"b"},{"id":"c"}]""").map { it.uuid to it.entryDeviceId })
+        assertEquals(
+            mapOf("a" to 1_700_000_000_123L),
+            parsePausedStays("""[{"stay_id":"a","requested_at":"2023-11-14T22:13:20.123+00:00"},{"stay_id":"b"}]"""),
+        )
     }
 
     @Test

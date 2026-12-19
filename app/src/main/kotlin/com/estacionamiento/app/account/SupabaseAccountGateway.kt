@@ -19,6 +19,7 @@ import io.github.jan.supabase.exceptions.HttpRequestException
 import io.github.jan.supabase.exceptions.RestException
 import io.github.jan.supabase.postgrest.Postgrest
 import io.github.jan.supabase.postgrest.from
+import io.github.jan.supabase.postgrest.postgrest
 import io.github.jan.supabase.postgrest.query.Columns
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -294,6 +295,11 @@ class SupabaseAccountGateway(
         if (client.auth.currentSessionOrNull() == null) throw AccountException(AccountError.NOT_SIGNED_IN)
         if (uuids.isEmpty()) "[]"
         else client.from("stay").select(Columns.list(*SHARED_STAY_COLUMNS.toTypedArray())) { filter { isIn("id", uuids) } }.data
+    }
+
+    override suspend fun fetchPausedJson(): String = mapped {
+        if (client.auth.currentSessionOrNull() == null) throw AccountException(AccountError.NOT_SIGNED_IN)
+        client.postgrest.rpc("paused_stay_ids", buildJsonObject { }).data
     }
 
     private fun currentUser(): AccountUser? {

@@ -513,6 +513,13 @@ interface AuthorizationRequestDao {
     @Query("SELECT * FROM authorization_request WHERE state IN (:states) ORDER BY requestedAt, id")
     suspend fun inStates(states: List<String>): List<AuthorizationRequestEntity>
 
+    /** Anulaciones de estancia en curso: esas estancias quedan en pausa, fuera de «vehículos dentro». */
+    @Query("SELECT * FROM authorization_request WHERE kind = 'STAY_VOID' AND state IN ('PENDING_SEND', 'SENT', 'AUTHORIZED')")
+    fun observeOpenStayVoids(): Flow<List<AuthorizationRequestEntity>>
+
+    @Query("SELECT * FROM authorization_request WHERE kind = 'STAY_VOID' AND state IN ('PENDING_SEND', 'SENT', 'AUTHORIZED')")
+    suspend fun openStayVoids(): List<AuthorizationRequestEntity>
+
     @Query("SELECT * FROM authorization_request WHERE state IN (:states) AND requesterRef = :requester ORDER BY requestedAt, id")
     suspend fun inStatesFor(states: List<String>, requester: String): List<AuthorizationRequestEntity>
 

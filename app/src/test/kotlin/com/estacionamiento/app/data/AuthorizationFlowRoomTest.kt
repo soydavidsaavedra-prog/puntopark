@@ -6,6 +6,7 @@ import com.estacionamiento.app.data.db.AppDatabase
 import com.estacionamiento.app.data.repository.AUTHORIZATION_EXPIRED
 import com.estacionamiento.app.data.repository.AuthorizationRepository
 import com.estacionamiento.app.data.repository.DUPLICATE_NEEDS_SUPERVISOR
+import com.estacionamiento.app.data.repository.DashboardRepository
 import com.estacionamiento.app.data.repository.EXIT_WITH_BALANCE_NEEDS_OWNER
 import com.estacionamiento.app.data.repository.CheckoutRequest
 import com.estacionamiento.app.data.repository.EntryOutcome
@@ -32,6 +33,7 @@ import com.estacionamiento.domain.sync.AuthorizationSendResult
 import com.estacionamiento.domain.sync.AuthorizationState
 import com.estacionamiento.domain.sync.ServerAuthorization
 import com.estacionamiento.domain.tariff.TariffParams
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.test.runTest
 import org.json.JSONObject
 import org.junit.After
@@ -174,6 +176,42 @@ class AuthorizationFlowRoomTest {
     }
 
     @Test
+    fun aRequestedVoidPausesTheStayUntilItIsDecided() = runTest {
+        val stay = enter("AB1234")
+        val other = enter("CD5678")
+        val r = (auth.requestStayVoid(stay.id, "PRUEBA entró por error") as AppResult.Ok).value
+        assertEquals("fuera de vehículos dentro", listOf(other.id), stays.activeWithOrigin.first().map { it.stay.id })
+        val paused = stays.paused.first().single()
+        assertEquals(stay.id, paused.stay.id)
+        assertEquals("el tiempo queda en la hora del pedido", r.requestedAt, paused.since)
+        assertEquals(1, DashboardRepository(db, stays.pausedSince).observe().first().activeVehicles)
+        assertTrue(stays.searchActiveByPlate("AB12").isEmpty())
+        now += 60 * 60_000
+        assertTrue(stays.quote(stay.id, now) is AppResult.Err)
+        assertTrue(stays.checkout(CheckoutRequest(stay.id, now, Money(1000), methodId, null, Uuids.random()), false, CurrencySpec.CLP) is AppResult.Err)
+
+        // Rechazada: vuelve a la lista y se cobra normal.
+        auth.recordSend(r.uuid, AuthorizationSendResult.Stored("PENDING_AUTHORIZATION"))
+        auth.recordServer(ServerAuthorization(r.uuid, "REJECTED", "PRUEBA no", null))
+        assertEquals(setOf(stay.id, other.id), stays.activeWithOrigin.first().map { it.stay.id }.toSet())
+        assertTrue(stays.paused.first().isEmpty())
+        assertTrue(stays.quote(stay.id, now) is AppResult.Ok)
+    }
+
+    @Test
+    fun aVoidRequestedOnAnotherPhoneAlsoPausesTheStay() = runTest {
+        val remote = kotlinx.coroutines.flow.MutableStateFlow<Map<String, Long>>(emptyMap())
+        val shared = StayRepository(db, clock, SyncOutbox(db, clock), remote)
+        val stay = enter("AB1234")
+        remote.value = mapOf(stay.uuid to now)
+        assertTrue(shared.activeWithOrigin.first().isEmpty())
+        assertEquals(stay.id, shared.paused.first().single().stay.id)
+        assertTrue(shared.quote(stay.id, now) is AppResult.Err)
+        remote.value = emptyMap()
+        assertEquals(stay.id, shared.activeWithOrigin.first().single().stay.id)
+    }
+
+    @Test
     fun aSecondOpenRequestForTheSameStayIsRefused() = runTest {
         val stay = enter("AB1234")
         assertTrue(auth.requestStayVoid(stay.id, "PRUEBA uno") is AppResult.Ok)
@@ -186,7 +224,9 @@ class AuthorizationFlowRoomTest {
         val stay = enter("AB1234")
         val r = (auth.requestStayVoid(stay.id, "PRUEBA entró por error") as AppResult.Ok).value
         now += 60_000
-        assertTrue(stays.checkout(CheckoutRequest(stay.id, now, Money(1000), methodId, null, Uuids.random()), false, CurrencySpec.CLP) is AppResult.Ok)
+        // En pausa, este teléfono no la cobra; salió por otro teléfono que no sabía de la anulación.
+        assertTrue(stays.checkout(CheckoutRequest(stay.id, now, Money(1000), methodId, null, Uuids.random()), false, CurrencySpec.CLP) is AppResult.Err)
+        db.stayDao().update(db.stayDao().getById(stay.id)!!.copy(status = StayStatus.CLOSED, exitAt = now))
         authorize(r.uuid)
         assertEquals(0, auth.applyAuthorized())
         val failed = db.authorizationRequestDao().getById(r.id)!!
