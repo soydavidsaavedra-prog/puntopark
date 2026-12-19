@@ -21,6 +21,8 @@ import com.estacionamiento.app.data.repository.AgreementRepository
 import com.estacionamiento.app.data.repository.BackupRepository
 import com.estacionamiento.app.data.repository.ConfigRepository
 import com.estacionamiento.app.data.repository.OperatorRepository
+import com.estacionamiento.app.data.repository.operatorRef
+import com.estacionamiento.app.data.repository.unlockMethod
 import com.estacionamiento.app.data.repository.RestoreRepository
 import com.estacionamiento.app.data.repository.DashboardRepository
 import com.estacionamiento.app.data.repository.ReportRepository
@@ -34,11 +36,15 @@ import com.estacionamiento.app.data.repository.TariffRepository
 import com.estacionamiento.app.data.sync.AuthorReach
 import com.estacionamiento.app.data.sync.AuthorUnsent
 import com.estacionamiento.app.data.sync.RoomOutboxStore
+import com.estacionamiento.app.data.sync.SharedStays
+import com.estacionamiento.app.data.sync.SharedStaysPoller
+import com.estacionamiento.app.data.sync.SharedStaysReport
 import com.estacionamiento.app.data.sync.SyncController
 import com.estacionamiento.app.data.sync.SyncOutbox
 import com.estacionamiento.app.data.sync.SyncSettings
 import com.estacionamiento.app.data.sync.SyncTrigger
 import com.estacionamiento.app.data.sync.WorkManagerBackgroundSync
+import com.estacionamiento.app.feature.account.ConfigDownload
 import com.estacionamiento.app.printer.BluetoothAccess
 import com.estacionamiento.app.printer.PrintService
 import com.estacionamiento.app.printer.PrinterSession
@@ -69,13 +75,15 @@ class AppContainer(context: Context, val time: TimeSource = TimeSource.SYSTEM) {
 
     val database: AppDatabase = AppDatabase.build(context.applicationContext)
     val settingsRepository = SettingsRepository(database, time)
-    val dashboardRepository = DashboardRepository(database)
+    val dashboardRepository by lazy { DashboardRepository(database, stayRepository.pausedSince) }
     val tariffRepository = TariffRepository(database, time)
     val paymentMethodRepository = PaymentMethodRepository(database, time)
     val defaultsRepository = com.estacionamiento.app.data.repository.DefaultsRepository(database, time, tariffRepository, paymentMethodRepository)
     /** Cola local de operaciones; [syncController] la envía al servidor cuando se activa. */
     val syncOutbox = SyncOutbox(database, time)
-    val stayRepository = StayRepository(database, time, syncOutbox)
+    /** Anulaciones pedidas en otros teléfonos: esas estancias quedan en pausa aquí también. */
+    val pausedStays = com.estacionamiento.app.data.repository.PausedStays()
+    val stayRepository = StayRepository(database, time, syncOutbox, pausedStays.remote)
     /** Solicitudes de autorización (anular, corregir matrícula, anular pago); se aplican solo autorizadas. */
     val authorizationRepository = com.estacionamiento.app.data.repository.AuthorizationRepository(database, time, stayRepository, syncOutbox)
     val vehicleTypeRepository = VehicleTypeRepository(database, time)
@@ -125,6 +133,11 @@ class AppContainer(context: Context, val time: TimeSource = TimeSource.SYSTEM) {
     /** Lectura de la configuración del servidor con la sesión abierta. */
     val configGateway: ConfigGateway? get() = accountGateway
 
+    /** Descarga automática de la configuración (ver [ConfigDownload.runAutomatic]). */
+    private val autoConfig: ConfigDownload? by lazy {
+        accountGateway?.let { ConfigDownload(it, configRepository, settingsRepository) }
+    }
+
     /**
      * Perfiles habilitados en este teléfono: la sesión propia de cada persona y la huella de su
      * PIN, cifradas con una clave del Android Keystore (fuera de Room, preferencias y respaldos).
@@ -132,7 +145,10 @@ class AppContainer(context: Context, val time: TimeSource = TimeSource.SYSTEM) {
     val profileVault = ProfileVault(FileVaultStorage(context.applicationContext), KeystoreCipher(), time::nowMillis)
 
     /** Cliente principal de Supabase: la cuenta y el envío de la cola usan la sesión de quien desbloqueó. */
-    private val accountGateway: SupabaseAccountGateway? by lazy { accountConfig?.let { SupabaseAccountGateway(it, profileVault) } }
+    private val accountGateway: SupabaseAccountGateway? by lazy { accountConfig?.let {
+            // Al renovarse la sesión (p. ej. volvió la red tras operar sin conexión), envía lo pendiente.
+            SupabaseAccountGateway(it, profileVault, onSessionReady = { syncController.request(SyncTrigger.NETWORK_AVAILABLE) })
+        } }
 
     /** Selección de perfil y PIN. null si esta versión no trae servidor configurado. */
     val quickAccess: QuickAccess? by lazy {
@@ -168,7 +184,13 @@ class AppContainer(context: Context, val time: TimeSource = TimeSource.SYSTEM) {
         transportFactory = { accountGateway?.syncTransport(deviceName) },
         background = WorkManagerBackgroundSync(context.applicationContext),
         othersFactory = { otherAuthorsTransports() },
-        afterPass = { quickAccess?.releaseSent() },
+        afterPass = {
+            quickAccess?.releaseSent()
+            // Tarifas y medios de pago los cambia el dueño en el panel: el teléfono los baja solo.
+            if (Cliente.CONFIG_DESDE_PANEL) autoConfig?.runAutomatic(time.nowMillis())
+            // Lo recién enviado (p. ej. una salida) ya está en el servidor: los demás teléfonos lo ven.
+            sharedStaysPoller.poke()
+        },
         authorizations = authorizationRepository,
         alwaysOn = Cliente.ENVIO_OBLIGATORIO,
     )
@@ -207,6 +229,33 @@ class AppContainer(context: Context, val time: TimeSource = TimeSource.SYSTEM) {
             .map { SupabaseAccountGateway.userSyncTransport(config, profileVault, it, deviceName) }
     }
 
+    /**
+     * Vehículos compartidos entre teléfonos: cada [SharedStaysPoller.DEFAULT_INTERVAL_MILLIS] baja
+     * lo que registraron los demás (ver [SharedStays]). Solo con la app a la vista, alguien
+     * desbloqueado y el envío activo; sin red no hace nada y la operación sigue igual.
+     */
+    val sharedStays = SharedStays(database, syncOutbox, time, pausedStays) { accountGateway }
+    val sharedStaysPoller = SharedStaysPoller(
+        scope = appScope,
+        shouldRun = {
+            accountConfig != null && backgroundSince == 0L && _online.value != false &&
+                quickAccess?.unlocked?.value != null && (Cliente.ENVIO_OBLIGATORIO || syncSettings.isEnabled())
+        },
+        runOnce = {
+            val r = sharedStays.runOnce()
+            if (r != SharedStaysReport()) {
+                techLog.add("Otros teléfonos: ${r.imported} nuevos, ${r.closedElsewhere} salieron allá, ${r.removed} quitados")
+            }
+        },
+    )
+
+    /** Arranca la lectura de otros teléfonos. Llamar en el hilo principal: crea el cliente de Supabase. */
+    fun startSharedStays() {
+        // Crea aquí el acceso rápido (y con él el cliente), no en el hilo de la lectura.
+        if (accountConfig == null || quickAccess == null) return
+        sharedStaysPoller.start()
+    }
+
     private val _online = MutableStateFlow<Boolean?>(null)
 
     /** Hay una red por defecto (no garantiza que el servidor responda). null = aún no se sabe. Solo para mostrar. */
@@ -221,6 +270,7 @@ class AppContainer(context: Context, val time: TimeSource = TimeSource.SYSTEM) {
                 override fun onAvailable(network: Network) {
                     _online.value = true
                     syncController.request(SyncTrigger.NETWORK_AVAILABLE)
+                    sharedStaysPoller.poke()
                 }
 
                 override fun onLost(network: Network) {
@@ -230,9 +280,36 @@ class AppContainer(context: Context, val time: TimeSource = TimeSource.SYSTEM) {
         }
     }
 
+    private lateinit var startup: kotlinx.coroutines.Job
+
+    /**
+     * Quien quedó identificado y tiene la caja abierta en este teléfono (la abrió él), o null.
+     * Mientras la caja siga abierta no se le pide el PIN al volver a la app.
+     */
+    suspend fun openShiftOperator(): String? {
+        val ref = database.operatorRef() ?: return null
+        return ref.takeIf { database.shiftDao().open()?.userRef == it }
+    }
+
+    /**
+     * Al abrir la app: si quien tenía la caja abierta sigue identificado, retoma su sesión sin
+     * PIN. Llamar en el hilo principal (crea el cliente de Supabase). Si no se puede, vuelve a
+     * la selección de perfil como siempre.
+     */
+    suspend fun resumeOpenShiftOperator() {
+        startup.join()
+        val userId = openShiftOperator() ?: return
+        val qa = quickAccess
+        val ok = qa != null && runCatching { qa.resume(userId, database.unlockMethod()) }.getOrDefault(false)
+        if (!ok) runCatching { operatorRepository.clear("inicio_de_la_app") }
+    }
+
     init {
-        // Nadie queda identificado al arrancar: se elige perfil y se ingresa el PIN otra vez.
-        appScope.launch { runCatching { operatorRepository.clear("inicio_de_la_app") } }
+        // Al arrancar se elige perfil y se ingresa el PIN otra vez, salvo quien tiene la caja
+        // abierta en este teléfono: lo retoma [resumeOpenShiftOperator] sin pedir el PIN.
+        startup = appScope.launch {
+            runCatching { if (openShiftOperator() == null) operatorRepository.clear("inicio_de_la_app") }
+        }
         // Versiones anteriores guardaban la sesión en preferencias, sin cifrar: se borra.
         appScope.launch { runCatching { SettingsSessionManager().deleteSession() } }
         appScope.launch { runCatching { printService.recoverInterrupted() } }

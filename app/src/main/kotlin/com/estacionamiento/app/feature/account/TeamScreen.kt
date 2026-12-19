@@ -1,5 +1,6 @@
 package com.estacionamiento.app.feature.account
 
+import com.estacionamiento.app.ui.components.SecretField
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -26,7 +27,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
-import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -272,18 +272,12 @@ private fun EnableForm(vm: TeamViewModel) {
             vm.email, { vm.email = it }, label = { Text("Correo de la cuenta") }, singleLine = true,
             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email), modifier = Modifier.fillMaxWidth(),
         )
-        OutlinedTextField(
-            vm.password, { vm.password = it }, label = { Text("Contraseña de la cuenta") }, singleLine = true,
-            visualTransformation = PasswordVisualTransformation(),
-            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password), modifier = Modifier.fillMaxWidth(),
-        )
+        SecretField(vm.password, { vm.password = it }, "Contraseña de la cuenta", Modifier.fillMaxWidth())
         OutlinedTextField(vm.name, { vm.name = it.take(80) }, label = { Text("Nombre y apellido") }, singleLine = true, modifier = Modifier.fillMaxWidth())
         RolePicker(vm.role, allowOwner = false) { vm.role = it }
-        OutlinedTextField(
+        SecretField(
             vm.initialPin, { vm.initialPin = it.filter(Char::isDigit).take(PinPolicy.MAX_LENGTH) },
-            label = { Text("PIN inicial (4 a 6 números)") }, singleLine = true,
-            visualTransformation = PasswordVisualTransformation(),
-            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword), modifier = Modifier.fillMaxWidth(),
+            "PIN inicial (4 a 6 números)", Modifier.fillMaxWidth(), KeyboardType.NumberPassword,
         )
         Text(
             "Entrégale el PIN inicial en persona. Al entrar por primera vez deberá cambiarlo.",

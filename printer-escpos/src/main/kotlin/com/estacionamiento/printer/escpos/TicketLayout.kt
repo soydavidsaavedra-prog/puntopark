@@ -15,6 +15,8 @@ data class EntryTicketData(
     /** 1 = original; >1 = reimpresión. */
     val copyNumber: Int,
     val printedAt: String,
+    /** Minutos de cortesía de la tarifa ya formateados; null si no tiene. */
+    val grace: String? = null,
 )
 
 data class ExitReceiptData(
@@ -28,6 +30,8 @@ data class ExitReceiptData(
     val method: String?,
     val balance: String?,
     val printedAt: String,
+    /** Minutos de cortesía de la tarifa ya formateados; null si no tiene. */
+    val grace: String? = null,
 )
 
 /** Una línea del ticket antes de convertirse en bytes. */
@@ -60,6 +64,7 @@ object TicketLayout {
         add(TicketLine.Text(twoColumns("Entrada:", d.entryAt)))
         addAll(wrapped("Tarifa: ${d.tariffName}", WIDTH).map { TicketLine.Text(it) })
         addAll(wrapped(d.tariffDescription, WIDTH).map { TicketLine.Text(it) })
+        d.grace?.let { g -> addAll(wrapped(g, WIDTH).map { TicketLine.Text(it, bold = true) }) }
         add(TicketLine.Separator)
         addAll(wrapped("Conserve este ticket. Presentelo al salir.", WIDTH).map { TicketLine.Text(it, center = true) })
         if (d.copyNumber > 1) add(TicketLine.Text("Impreso: ${d.printedAt}", center = true))
@@ -74,6 +79,7 @@ object TicketLayout {
         addAll(plateLines(d.plate))
         add(TicketLine.Text(twoColumns("Entrada:", d.entryAt)))
         add(TicketLine.Text(twoColumns("Salida:", d.exitAt)))
+        d.grace?.let { g -> addAll(wrapped(g, WIDTH).map { TicketLine.Text(it) }) }
         add(TicketLine.Separator)
         d.breakdown.forEach { line ->
             val bold = line.startsWith("TOTAL")

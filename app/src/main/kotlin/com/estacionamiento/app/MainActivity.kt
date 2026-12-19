@@ -20,6 +20,10 @@ class MainActivity : ComponentActivity() {
         enableEdgeToEdge()
         // En el hilo principal: si el envío está activado, crea el cliente de Supabase y lo arranca.
         lifecycleScope.launch { runCatching { container.syncController.applySetting() } }
+        // Quien tiene la caja abierta sigue identificado aunque se haya cerrado la app.
+        lifecycleScope.launch { runCatching { container.resumeOpenShiftOperator() } }
+        // Vehículos de los otros teléfonos (cada uno con su impresora y su operador).
+        runCatching { container.startSharedStays() }
         setContent {
             CompositionLocalProvider(LocalAppContainer provides container) {
                 EstacionamientoTheme { AppRoot() }
@@ -34,15 +38,21 @@ class MainActivity : ComponentActivity() {
 
     /**
      * Teléfono compartido: tras [LOCK_AFTER_MS] en segundo plano se vuelve a la selección de
-     * perfil. La caja sigue abierta; su dueño la retoma con su PIN.
+     * perfil, salvo que quien está identificado tenga la caja abierta en este teléfono: con la
+     * caja abierta no se pide el PIN. Al cerrar la caja sí se cierra la sesión.
      */
     override fun onStart() {
         super.onStart()
         val since = container.backgroundSince
         container.backgroundSince = 0L
+        container.sharedStaysPoller.poke()
         val qa = container.quickAccess ?: return
-        if (since > 0 && SystemClock.elapsedRealtime() - since > LOCK_AFTER_MS && qa.unlocked.value != null) {
-            lifecycleScope.launch { runCatching { qa.lock("segundo_plano") } }
+        val user = qa.unlocked.value
+        if (since > 0 && SystemClock.elapsedRealtime() - since > LOCK_AFTER_MS && user != null) {
+            lifecycleScope.launch {
+                if (runCatching { container.openShiftOperator() }.getOrNull() == user) return@launch
+                runCatching { qa.lock("segundo_plano") }
+            }
         }
     }
 

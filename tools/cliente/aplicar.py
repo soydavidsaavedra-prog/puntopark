@@ -148,6 +148,10 @@ def leer_config() -> dict:
     if not isinstance(eo, bool):
         errores.append("envioObligatorio: true o false")
     r["envioObligatorio"] = eo is True
+    cp = c.get("configDesdePanel", False)
+    if not isinstance(cp, bool):
+        errores.append("configDesdePanel: true o false")
+    r["configDesdePanel"] = cp is True
     medios = c.get("mediosPago")
     if not isinstance(medios, list) or not medios:
         errores.append("mediosPago: lista con al menos un medio")
@@ -236,6 +240,12 @@ object Cliente {{
 
     /** true = el envío al servidor está siempre activo y no se puede apagar en la app. */
     const val ENVIO_OBLIGATORIO = {'true' if c['envioObligatorio'] else 'false'}
+
+    /**
+     * true = tarifas y medios de pago se cambian solo en el panel web (el dueño) y el teléfono
+     * los descarga solo; en la app quedan de solo lectura.
+     */
+    const val CONFIG_DESDE_PANEL = {'true' if c['configDesdePanel'] else 'false'}
 
     /** Medios de pago iniciales, en orden. */
     val MEDIOS_PAGO: List<Pair<String, PaymentMethodKind>> = listOf(

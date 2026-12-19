@@ -130,7 +130,7 @@ fun CheckoutSearchScreen(
         }
         if (byPlate) vm.plateResults?.let { results ->
             if (results.isEmpty()) MessageCard("Ningún vehículo activo coincide.")
-            results.forEach { s -> ActiveStayRow(s, fromEarlierShift = false, now = now, currency = currency) { onOpenStay(s.id) } }
+            results.forEach { s -> ActiveStayRow(s, fromEarlierShift = false, currentTime = now, currency = currency) { onOpenStay(s.id) } }
         }
     }
 }

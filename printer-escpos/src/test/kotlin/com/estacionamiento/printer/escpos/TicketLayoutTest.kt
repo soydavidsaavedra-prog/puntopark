@@ -98,4 +98,18 @@ class TicketLayoutTest {
         assertEquals(PaperStatus.UNKNOWN, EscPosStatus.paper(byteArrayOf(0x41)))
         assertNull(EscPosStatus.online(byteArrayOf()))
     }
+
+    @Test
+    fun graceIsPrintedOnEntryAndExitWhenPresent() {
+        assertFalse(texts(TicketLayout.entryLines(entry)).any { it.text.contains("Cortesia") })
+        val withGrace = entry.copy(grace = "Cortesia: 10 min sin costo")
+        assertTrue(texts(TicketLayout.entryLines(withGrace)).any { it.text == "Cortesia: 10 min sin costo" })
+        val d = ExitReceiptData(
+            parkingName = "P", codeDisplay = "ABCD-2345", plate = "AB1234", entryAt = "e", exitAt = "s",
+            breakdown = emptyList(), paid = "CLP 0", method = null, balance = null, printedAt = "p",
+            grace = "Cortesia: 10 min (se descuentan)",
+        )
+        assertTrue(texts(TicketLayout.exitLines(d)).any { it.text == "Cortesia: 10 min (se descuentan)" })
+        assertFalse(texts(TicketLayout.exitLines(d.copy(grace = null))).any { it.text.contains("Cortesia") })
+    }
 }

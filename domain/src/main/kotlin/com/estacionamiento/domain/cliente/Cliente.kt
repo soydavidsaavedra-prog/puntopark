@@ -28,6 +28,12 @@ object Cliente {
     /** true = el envío al servidor está siempre activo y no se puede apagar en la app. */
     const val ENVIO_OBLIGATORIO = true
 
+    /**
+     * true = tarifas y medios de pago se cambian solo en el panel web (el dueño) y el teléfono
+     * los descarga solo; en la app quedan de solo lectura.
+     */
+    const val CONFIG_DESDE_PANEL = true
+
     /** Medios de pago iniciales, en orden. */
     val MEDIOS_PAGO: List<Pair<String, PaymentMethodKind>> = listOf(
         "Efectivo" to PaymentMethodKind.CASH,

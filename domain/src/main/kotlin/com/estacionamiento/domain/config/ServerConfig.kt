@@ -8,6 +8,7 @@ import com.estacionamiento.domain.model.TariffMode
 import com.estacionamiento.domain.sync.MiniJson
 import com.estacionamiento.domain.sync.SyncWireException
 import com.estacionamiento.domain.tariff.TariffParams
+import com.estacionamiento.domain.tariff.TariffTier
 import java.security.MessageDigest
 import java.time.OffsetDateTime
 
@@ -114,6 +115,7 @@ object ServerConfigParser {
             maxWindowMinutes = optInt(v, "max_window_minutes", what),
             roundingStep = long(v, "rounding_step", 1, what),
             rounding = enumValue<AmountRounding>(v, "rounding", what),
+            tiers = tiers(v, what),
         )
         // Mismas reglas que al crear una tarifa a mano: nada que el teléfono no aceptaría.
         params.validationError()?.let { fail("La $what no es válida: $it.") }
@@ -127,12 +129,31 @@ object ServerConfigParser {
                 val p = t.params
                 append("T|${t.remoteId}|${t.name}|${t.active}|${t.version}|${p.mode}|${p.unitPrice.minor}|${p.unitMinutes}|")
                 append("${p.fractionMinutes}|${p.graceMinutes}|${p.graceMode}|${p.maxAmount?.minor}|${p.maxWindowMinutes}|")
-                append("${p.roundingStep}|${p.rounding}|${t.validFrom}|${t.validTo}\n")
+                append("${p.roundingStep}|${p.rounding}|${t.validFrom}|${t.validTo}")
+                // Sin tramos, la huella queda igual que antes de existir la columna.
+                if (p.tiers.isNotEmpty()) append("|${TariffTier.format(p.tiers)}")
+                append("\n")
             }
             methods.forEach { m -> append("M|${m.remoteId}|${m.name}|${m.kind}|${m.active}|${m.sortOrder}\n") }
         }
         return MessageDigest.getInstance("SHA-256").digest(canonical.toByteArray(Charsets.UTF_8))
             .joinToString("") { "%02x".format(it) }
+    }
+
+    /**
+     * Tramos (`tiers`): lista de `{"up_to_minutes": 20, "price_clp": 500}`. Si la columna no
+     * existe todavía en el servidor (o viene vacía), la tarifa no tiene tramos.
+     */
+    private fun tiers(v: Map<*, *>, what: String): List<TariffTier> {
+        val raw = v["tiers"] ?: return emptyList()
+        val list = raw as? List<*> ?: fail("«tiers» no es una lista en $what.")
+        return list.map { item ->
+            val t = item as? Map<*, *> ?: fail("Un tramo no es válido en $what.")
+            TariffTier(
+                upToMinutes = int(t, "up_to_minutes", 1, Int.MAX_VALUE, "un tramo de $what"),
+                price = Money(long(t, "price_clp", 0, "un tramo de $what")),
+            )
+        }
     }
 
     // ───────────── Lectura estricta de filas ─────────────

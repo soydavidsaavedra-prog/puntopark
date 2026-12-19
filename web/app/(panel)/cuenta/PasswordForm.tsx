@@ -1,6 +1,7 @@
 "use client";
 
 import { useActionState } from "react";
+import { PasswordInput } from "@/components/PasswordInput";
 import { PASSWORD_MIN } from "@/lib/login";
 import { changePassword, type PasswordState } from "./actions";
 
@@ -13,15 +14,15 @@ export function PasswordForm() {
     <form action={action} className="max-w-sm space-y-4" noValidate>
       <label className="block text-sm font-medium">
         Contraseña actual
-        <input name="actual" type="password" autoComplete="current-password" required className={field} />
+        <PasswordInput name="actual" autoComplete="current-password" required className={field} />
       </label>
       <label className="block text-sm font-medium">
         Contraseña nueva <span className="font-normal text-ink-soft">(al menos {PASSWORD_MIN} caracteres)</span>
-        <input name="nueva" type="password" autoComplete="new-password" minLength={PASSWORD_MIN} required className={field} />
+        <PasswordInput name="nueva" autoComplete="new-password" minLength={PASSWORD_MIN} required className={field} />
       </label>
       <label className="block text-sm font-medium">
         Repite la contraseña nueva
-        <input name="repetir" type="password" autoComplete="new-password" minLength={PASSWORD_MIN} required className={field} />
+        <PasswordInput name="repetir" autoComplete="new-password" minLength={PASSWORD_MIN} required className={field} />
       </label>
       {state.message && (
         <p role={state.ok ? "status" : "alert"} className={`rounded-lg px-3 py-2 text-sm ${state.ok ? "bg-ok-bg text-ok" : "bg-bad-bg text-bad"}`}>

@@ -6,7 +6,7 @@ import { requireModule } from "@/lib/auth";
 import { formatClp, formatDateTime } from "@/lib/format";
 import { isFiltered, readPeriod } from "@/lib/period";
 import { methodKind } from "@/lib/labels";
-import { countPendingRequests, countRows, deviceActivity, paymentTotalsSince, type CountQuery, type Result } from "@/lib/queries";
+import { countPendingRequests, countRows, deviceActivity, paymentTotalsSince, pausedStays, type CountQuery, type Result } from "@/lib/queries";
 import { createClient } from "@/lib/supabase/server";
 
 export const metadata: Metadata = { title: "Resumen" };
@@ -57,13 +57,14 @@ export default async function Dashboard({ searchParams }: { searchParams: Promis
   const isOwner = role === "OWNER";
 
   // Las consultas no dependen unas de otras: van juntas (una espera en vez de tres).
-  const [[active, pendingRequests, openIncidents], day, owner] = await Promise.all([
+  const [[activeAll, pendingRequests, openIncidents, paused], day, owner] = await Promise.all([
     // Estas tres cifras son completas para ambos roles: RLS deja ver todas las estadías dentro,
     // todas las solicitudes y todas las incidencias al personal.
     Promise.all([
       countRows(supabase, "stay", (q) => q.eq("status", "ACTIVE")),
       countPendingRequests(supabase),
       countRows(supabase, "incident", (q) => q.eq("status", "OPEN")),
+      pausedStays(supabase),
     ]),
     // Desde P14 la supervisora lee todas las estadías, cobros y cajas: estas cifras son completas para ambos.
     Promise.all([
@@ -81,6 +82,10 @@ export default async function Dashboard({ searchParams }: { searchParams: Promis
       : null,
   ]);
 
+  // Con la anulación pedida el vehículo queda en pausa: no cuenta como dentro.
+  const pausedCount = paused.problem ? 0 : paused.data.size;
+  const active = activeAll.data === null ? activeAll : { ...activeAll, data: Math.max(0, activeAll.data - pausedCount) };
+
   return (
     <>
       <ModuleHeader module={module} scope={scope}>
@@ -94,7 +99,12 @@ export default async function Dashboard({ searchParams }: { searchParams: Promis
       </ModuleHeader>
 
       <div className="grid gap-3 sm:grid-cols-3">
-        <Kpi label="Vehículos dentro" result={active} href="/estadias?estado=ACTIVE" />
+        <Kpi
+          label="Vehículos dentro"
+          result={active}
+          href="/estadias?estado=ACTIVE"
+          hint={pausedCount > 0 ? `${pausedCount} más en pausa por anulación pedida (no cuentan).` : undefined}
+        />
         <Kpi label="Solicitudes pendientes" result={pendingRequests} href="/autorizaciones" />
         <Kpi label="Incidencias abiertas" result={openIncidents} href="/incidencias" />
       </div>

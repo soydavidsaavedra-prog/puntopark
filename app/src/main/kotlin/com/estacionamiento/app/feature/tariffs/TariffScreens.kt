@@ -48,6 +48,7 @@ import com.estacionamiento.app.ui.components.ScreenScaffold
 import com.estacionamiento.core.AppResult
 import com.estacionamiento.core.CurrencySpec
 import com.estacionamiento.core.Money
+import com.estacionamiento.domain.cliente.Cliente
 import com.estacionamiento.domain.model.PaymentMethodKind
 import com.estacionamiento.domain.model.AmountRounding
 import com.estacionamiento.domain.model.GraceMode
@@ -85,15 +86,21 @@ fun TariffListScreen(
         title = "Tarifas",
         onBack = onBack,
         floatingActionButton = {
-            ExtendedFloatingActionButton(onClick = { onEdit(null) }, icon = { Icon(Icons.Filled.Add, null) }, text = { Text("Nueva tarifa") })
+            if (!FROM_PANEL) {
+                ExtendedFloatingActionButton(onClick = { onEdit(null) }, icon = { Icon(Icons.Filled.Add, null) }, text = { Text("Nueva tarifa") })
+            }
         },
     ) {
-        Text(
-            "Las tarifas no se borran: se desactivan. Editar una tarifa solo afecta a ingresos posteriores.",
-            style = MaterialTheme.typography.bodySmall,
-        )
+        if (FROM_PANEL) {
+            MessageCard(FROM_PANEL_NOTE)
+        } else {
+            Text(
+                "Las tarifas no se borran: se desactivan. Editar una tarifa solo afecta a ingresos posteriores.",
+                style = MaterialTheme.typography.bodySmall,
+            )
+        }
         OutlinedButton(onClick = onPaymentMethods, modifier = Modifier.fillMaxWidth()) { Text("Métodos de pago") }
-        if (!defaultsLoaded) {
+        if (!defaultsLoaded && !FROM_PANEL) {
             OutlinedButton(onClick = { confirmSeed = true }, modifier = Modifier.fillMaxWidth()) { Text("Cargar tarifas confirmadas") }
         }
         seedReport?.let { MessageCard(it) }
@@ -101,7 +108,9 @@ fun TariffListScreen(
         val list = tariffs
         when {
             list == null -> Text("Cargando…")
+            list.isEmpty() && FROM_PANEL -> MessageCard("Aún no llegan las tarifas del panel. Revisa la conexión.")
             list.isEmpty() -> MessageCard("Aún no hay tarifas. Crea la primera con «Nueva tarifa».")
+            FROM_PANEL -> list.forEach { t -> TariffRow(t, currency, onClick = null, onToggle = null) }
             else -> list.forEach { t ->
                 TariffRow(t, currency, onClick = { onEdit(t.id) }, onToggle = { active ->
                     scope.launch {
@@ -143,7 +152,7 @@ private fun com.estacionamiento.app.data.repository.SeedResult.describe(): Strin
 }
 
 @Composable
-private fun TariffRow(t: TariffEntity, currency: CurrencySpec, onClick: () -> Unit, onToggle: (Boolean) -> Unit) {
+private fun TariffRow(t: TariffEntity, currency: CurrencySpec, onClick: (() -> Unit)?, onToggle: ((Boolean) -> Unit)?) {
     AppCard(onClick = onClick, contentPadding = 0.dp) {
         Row(Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
@@ -157,10 +166,16 @@ private fun TariffRow(t: TariffEntity, currency: CurrencySpec, onClick: () -> Un
                 }
                 Text("Versión ${t.version}$modeLabel" + if (!t.active) " · desactivada" else "", style = MaterialTheme.typography.bodySmall)
             }
-            Switch(checked = t.active, onCheckedChange = onToggle)
+            if (onToggle != null) Switch(checked = t.active, onCheckedChange = onToggle)
         }
     }
 }
+
+/** Tarifas y métodos de pago los cambia el dueño en el panel web; aquí solo se ven. */
+private const val FROM_PANEL = Cliente.CONFIG_DESDE_PANEL
+private const val FROM_PANEL_NOTE =
+    "Las tarifas y los métodos de pago los cambia el dueño en el panel web. Este teléfono los descarga solo " +
+        "(para bajarlos ya: «Cuenta» → «Descargar configuración del servidor»)."
 
 // ---------------------------------------------------------------- Edición
 
@@ -418,6 +433,10 @@ private fun NumberField(value: String, onChange: (String) -> Unit, label: String
 
 @Composable
 fun PaymentMethodsScreen(onBack: () -> Unit) {
+    if (FROM_PANEL) {
+        PaymentMethodsReadOnly(onBack)
+        return
+    }
     val repo: PaymentMethodRepository = com.estacionamiento.app.ui.LocalAppContainer.current.paymentMethodRepository
     val methods by repo.all.collectAsState(initial = null)
     val scope = rememberCoroutineScope()
@@ -467,6 +486,26 @@ fun PaymentMethodsScreen(onBack: () -> Unit) {
                         }
                     }
                 }
+            }
+        }
+    }
+}
+
+/** Métodos de pago que vienen del panel: solo se muestran. */
+@Composable
+private fun PaymentMethodsReadOnly(onBack: () -> Unit) {
+    val methods by com.estacionamiento.app.ui.LocalAppContainer.current.paymentMethodRepository.all.collectAsState(initial = null)
+    ScreenScaffold(title = "Métodos de pago", onBack = onBack) {
+        MessageCard(FROM_PANEL_NOTE)
+        methods?.forEach { m ->
+            AppCard {
+                Text(m.name, style = MaterialTheme.typography.titleMedium)
+                val kind = when (m.kind) {
+                    PaymentMethodKind.CASH -> "Efectivo"
+                    PaymentMethodKind.ELECTRONIC -> "Electrónico"
+                    PaymentMethodKind.UNSPECIFIED -> "Sin clasificar"
+                }
+                Text(kind + if (!m.active) " · desactivado" else "", style = MaterialTheme.typography.bodySmall)
             }
         }
     }

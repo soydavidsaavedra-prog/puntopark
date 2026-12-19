@@ -27,7 +27,11 @@ data class DashboardStats(
     val shiftOpen: Boolean = false,
 )
 
-class DashboardRepository(private val db: AppDatabase) {
+class DashboardRepository(
+    private val db: AppDatabase,
+    /** Anulaciones en curso (uuid de estancia): no cuentan como vehículos dentro. */
+    private val paused: Flow<Map<String, Long>> = flowOf(emptyMap()),
+) {
 
     @OptIn(ExperimentalCoroutinesApi::class)
     fun observe(): Flow<DashboardStats> = db.shiftDao().observeOpen().flatMapLatest { open ->
@@ -35,11 +39,16 @@ class DashboardRepository(private val db: AppDatabase) {
         val shift = open?.uuid
         val stays = db.stayDao()
         val counts = combine(
-            stays.observeActiveCount(),
-            shift?.let { stays.observeActiveFromEarlierShifts(it) } ?: stays.observeActiveCount(),
+            stays.observeActive(),
+            paused,
             shift?.let { stays.observeEntriesInShift(it) } ?: flowOf(0),
             shift?.let { stays.observeExitsInShift(it) } ?: flowOf(0),
-        ) { active, earlier, entries, exits -> listOf(active, earlier, entries, exits) }
+        ) { all, pausedIds, entries, exits ->
+            val inside = all.filter { it.uuid !in pausedIds }
+            // Sin caja abierta, todas cuentan como de un turno anterior (igual que antes).
+            val earlier = if (shift == null) inside.size else inside.count { it.entryShiftRef == null || it.entryShiftRef != shift }
+            listOf(inside.size, earlier, entries, exits)
+        }
         combine(
             counts,
             shift?.let { db.paymentDao().observeCollectedInShift(it) } ?: flowOf(0L),

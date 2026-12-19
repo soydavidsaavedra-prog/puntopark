@@ -21,7 +21,10 @@ import com.estacionamiento.domain.model.OperationType
 import com.estacionamiento.domain.pricing.TariffCandidate
 import com.estacionamiento.domain.pricing.TariffRules
 import com.estacionamiento.domain.pricing.Validity
+import com.estacionamiento.domain.model.TariffQuickMode
+import com.estacionamiento.domain.tariff.ConfirmedDefaults
 import com.estacionamiento.domain.tariff.TariffSnapshotCodec
+import com.estacionamiento.domain.tariff.TariffTier
 
 /** Última configuración del servidor aplicada en este teléfono. */
 data class AppliedConfig(val fingerprint: String, val appliedAt: Long)
@@ -68,16 +71,26 @@ class ConfigRepository(private val db: AppDatabase, private val time: TimeSource
             ServerConfigRules.staleError(config, applied)?.let { return@withTransaction AppError.Conflict(it).err() }
 
             var newT = 0; var updT = 0; var sameT = 0; var newM = 0; var updM = 0
+            val linkedNow = mutableSetOf<Long>()
             for (st in config.tariffs) {
+                // Una tarifa creada en el teléfono con el mismo nombre (p. ej. la «General» de la carga
+                // inicial) se vincula en vez de duplicarse: conserva su modalidad rápida y su historial.
                 val local = localTariffs.firstOrNull { it.remoteUuid == st.remoteId }
+                    ?: localTariffs.firstOrNull { it.remoteUuid == null && it.id !in linkedNow && sameName(it.name, st.name) }
+                local?.let { linkedNow += it.id }
                 if (local == null) {
-                    val id = tariffs.insert(st.toNewEntity(now))
+                    // Una tarifa nueva que se llama como una modalidad rápida libre la toma (botón General).
+                    val mode = quickModeByName(st.name)?.takeIf { qm -> localTariffs.none { it.quickMode == qm } }
+                    val id = tariffs.insert(st.toNewEntity(now).copy(quickMode = mode))
                     recordVersion(tariffs.getById(id)!!, now)
                     newT++
                 } else {
                     val updated = local.withServer(st)
-                    if (updated.copy(remoteVersion = local.remoteVersion) == local) {
-                        if (local.remoteVersion != st.version) tariffs.update(local.copy(remoteVersion = st.version))
+                    if (updated.copy(remoteVersion = local.remoteVersion, remoteUuid = local.remoteUuid) == local) {
+                        // Mismos parámetros: solo se anota de qué fila y versión del servidor viene.
+                        if (local.remoteUuid != st.remoteId || local.remoteVersion != st.version) {
+                            tariffs.update(local.copy(remoteUuid = st.remoteId, remoteVersion = st.version))
+                        }
                         sameT++
                     } else {
                         val next = updated.copy(version = local.version + 1, updatedAt = now)
@@ -150,6 +163,7 @@ class ConfigRepository(private val db: AppDatabase, private val time: TimeSource
         roundingStep = params.roundingStep, rounding = params.rounding,
         validFrom = validFrom, validTo = validTo, active = active, version = 1,
         createdAt = now, updatedAt = now, remoteUuid = remoteId, remoteVersion = version,
+        tiers = params.tiers.takeIf { it.isNotEmpty() }?.let(TariffTier::format),
     )
 
     /** Campos que vienen del servidor; los exclusivos del teléfono se conservan. */
@@ -160,7 +174,21 @@ class ConfigRepository(private val db: AppDatabase, private val time: TimeSource
         maxAmountMinor = st.params.maxAmount?.minor, maxWindowMinutes = st.params.maxWindowMinutes,
         roundingStep = st.params.roundingStep, rounding = st.params.rounding,
         validFrom = st.validFrom, validTo = st.validTo, active = st.active, remoteVersion = st.version,
+        remoteUuid = st.remoteId, tiers = st.params.tiers.takeIf { it.isNotEmpty() }?.let(TariffTier::format),
     )
+
+    private fun quickModeByName(name: String): TariffQuickMode? = when {
+        sameName(name, ConfirmedDefaults.GENERAL.name) -> TariffQuickMode.GENERAL
+        sameName(name, ConfirmedDefaults.TRUCK.name) -> TariffQuickMode.TRUCK
+        sameName(name, ConfirmedDefaults.DAILY.name) -> TariffQuickMode.DAILY
+        else -> null
+    }
+
+    /** Mismo nombre sin distinguir mayúsculas, tildes ni espacios sobrantes. */
+    private fun sameName(a: String, b: String): Boolean = fold(a) == fold(b)
+
+    private fun fold(s: String) =
+        java.text.Normalizer.normalize(s.trim(), java.text.Normalizer.Form.NFD).replace(Regex("\\p{M}"), "").lowercase()
 
     private suspend fun recordVersion(t: TariffEntity, now: Long) {
         tariffs.insertVersion(

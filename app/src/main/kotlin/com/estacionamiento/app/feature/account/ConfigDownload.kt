@@ -51,8 +51,53 @@ class ConfigDownload(
         }
     }
 
+    /**
+     * Descarga automática (tras cada envío al servidor, como mucho una vez cada
+     * [AUTO_INTERVAL_MS]). Sin sesión, sin red o sin cuenta verificada no hace nada ni deja
+     * rastro: se intenta de nuevo en la próxima pasada. Un rechazo de la configuración queda
+     * en la auditoría una sola vez por motivo, no en cada intento.
+     */
+    suspend fun runAutomatic(nowMillis: Long) {
+        if (nowMillis - lastAutoAttempt < AUTO_INTERVAL_MS && lastAutoAttempt != 0L) return
+        lastAutoAttempt = nowMillis
+        val currency = settings.current().currency
+        val json = try {
+            gateway.fetchConfig()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            return
+        }
+        val config = try {
+            ServerConfigParser.parse(json.tariffs, json.versions, json.methods)
+        } catch (e: ServerConfigException) {
+            autoFailure("${e.message} Se mantiene la configuración actual.")
+            return
+        }
+        // Ya aplicada: nada que hacer (ni siquiera una línea en la auditoría).
+        if (repository.lastApplied()?.fingerprint == config.fingerprint) return
+        when (val r = repository.apply(config, currency.code)) {
+            is AppResult.Ok -> lastAutoFailure = null
+            is AppResult.Err -> autoFailure(r.error.message)
+        }
+    }
+
+    private suspend fun autoFailure(message: String) {
+        if (message == lastAutoFailure) return
+        lastAutoFailure = message
+        runCatching { repository.recordFailure("automática: $message") }
+    }
+
+    @Volatile private var lastAutoAttempt = 0L
+    @Volatile private var lastAutoFailure: String? = null
+
     private suspend fun fail(message: String): Pair<String, Boolean> {
         runCatching { repository.recordFailure(message) }
         return message to false
+    }
+
+    companion object {
+        /** Cada cuánto, como máximo, se revisa sola la configuración del servidor. */
+        const val AUTO_INTERVAL_MS = 2 * 60 * 1000L
     }
 }

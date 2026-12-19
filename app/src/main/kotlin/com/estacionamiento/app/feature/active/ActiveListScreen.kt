@@ -16,6 +16,7 @@ import androidx.compose.ui.text.font.FontFamily
 import com.estacionamiento.domain.cliente.Cliente
 import com.estacionamiento.app.data.db.StayEntity
 import com.estacionamiento.app.data.repository.ActiveStay
+import com.estacionamiento.app.data.repository.PausedStay
 import com.estacionamiento.app.ui.components.ChoiceOption
 import com.estacionamiento.app.ui.components.ChoiceSelector
 import com.estacionamiento.app.ui.LocalAppContainer
@@ -41,13 +42,15 @@ import com.estacionamiento.domain.tariff.TariffSnapshotCodec
 
 @Composable
 fun ActiveListScreen(currency: CurrencySpec, onOpen: (Long) -> Unit, onBack: () -> Unit) {
-    val stays by LocalAppContainer.current.stayRepository.activeWithOrigin.collectAsState(initial = null)
+    val repo = LocalAppContainer.current.stayRepository
+    val stays by repo.activeWithOrigin.collectAsState(initial = null)
+    val paused by repo.paused.collectAsState(initial = emptyList())
     val now = rememberNow()
     var query by rememberSaveable { mutableStateOf("") }
     var filter by rememberSaveable { mutableStateOf(ActiveFilter.ALL) }
 
     ScreenScaffold(title = "Vehículos activos", onBack = onBack) {
-        ActiveListContent(stays, now, currency, query, { query = it }, filter, { filter = it }, onOpen)
+        ActiveListContent(stays, now, currency, query, { query = it }, filter, { filter = it }, onOpen, paused = paused)
     }
 }
 
@@ -78,6 +81,7 @@ internal fun ActiveListContent(
     onFilter: (ActiveFilter) -> Unit,
     onOpen: (Long) -> Unit,
     filters: List<ChoiceOption<ActiveFilter>> = ACTIVE_FILTERS,
+    paused: List<PausedStay> = emptyList(),
 ) {
     OutlinedTextField(
         value = query,
@@ -98,6 +102,13 @@ internal fun ActiveListContent(
     val earlier = all.count { it.fromEarlierShift }
     if (earlier > 0) Text("$earlier de un turno anterior: conservan su hora de ingreso y se cobran en esta caja.", style = MaterialTheme.typography.bodySmall)
     shown.forEach { a -> ActiveStayRow(a.stay, a.fromEarlierShift, now, currency) { onOpen(a.stay.id) } }
+    if (paused.isNotEmpty()) {
+        Text(
+            "En pausa por anulación (${paused.size}): no cuentan como dentro y su tiempo está detenido hasta que decidan en el panel.",
+            style = MaterialTheme.typography.titleSmall,
+        )
+        paused.forEach { p -> ActiveStayRow(p.stay, false, now, currency, pausedSince = p.since) { onOpen(p.stay.id) } }
+    }
 }
 
 /** Icono de la modalidad guardada en la instantánea; null si la tarifa no tiene modalidad. */
@@ -113,7 +124,16 @@ internal fun quickModeIcon(mode: TariffQuickMode?): ImageVector? = when (mode) {
  * código y estados. El ticket diario pasado de 24 h no se estima (regla pendiente).
  */
 @Composable
-internal fun ActiveStayRow(stay: StayEntity, fromEarlierShift: Boolean, now: Long, currency: CurrencySpec, onClick: () -> Unit) {
+internal fun ActiveStayRow(
+    stay: StayEntity,
+    fromEarlierShift: Boolean,
+    currentTime: Long,
+    currency: CurrencySpec,
+    pausedSince: Long? = null,
+    onClick: () -> Unit,
+) {
+    // En pausa (anulación pedida) el reloj se detiene en la hora del pedido.
+    val now = pausedSince ?: currentTime
     val params = remember(stay.tariffSnapshot) { runCatching { TariffSnapshotCodec.decode(stay.tariffSnapshot) }.getOrNull() }
     val minutes = TariffCalculator.durationMinutes(stay.entryAt, maxOf(now, stay.entryAt))
     val pending = params != null && DailyTicket.excessPending(params, minutes)
@@ -121,7 +141,7 @@ internal fun ActiveStayRow(stay: StayEntity, fromEarlierShift: Boolean, now: Lon
     StayRow(
         plate = stay.plate,
         elapsed = "${DurationFormat.minutes(estimate?.durationMinutes ?: minutes)} · entrada ${formatDateTime(stay.entryAt)}",
-        amount = estimate?.let { currency.format(it.total) } ?: if (pending) "Más de 24 h" else "—",
+        amount = if (pausedSince != null) "En pausa" else estimate?.let { currency.format(it.total) } ?: if (pending) "Más de 24 h" else "—",
         onClick = onClick,
         modeIcon = quickModeIcon(params?.quickMode),
         modeLabel = params?.name ?: "tarifa ilegible",
@@ -130,6 +150,7 @@ internal fun ActiveStayRow(stay: StayEntity, fromEarlierShift: Boolean, now: Lon
         // Solo se avisa cuando el ticket no llegó a la impresora (sin etiquetas de confirmación).
         if (stay.printStatus in PRINT_PROBLEMS) StatusChip(stay.printStatus.statusKind(), stay.printStatus.shortLabel())
         if (fromEarlierShift) StatusChip(StatusKind.INFO, "Turno anterior")
+        if (pausedSince != null) StatusChip(StatusKind.PENDING, "Anulación pedida")
     }
 }
 

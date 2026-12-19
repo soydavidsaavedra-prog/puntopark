@@ -54,6 +54,7 @@ import com.estacionamiento.domain.sync.AuthorizationState
 import com.estacionamiento.app.data.repository.CheckoutQuote
 import com.estacionamiento.app.data.repository.CheckoutReceipt
 import com.estacionamiento.app.data.repository.CheckoutRequest
+import com.estacionamiento.app.data.repository.PAUSED_BY_VOID
 import com.estacionamiento.app.data.repository.ParkingSettings
 import com.estacionamiento.app.data.repository.PricingChoice
 import com.estacionamiento.app.data.repository.StayRepository
@@ -199,6 +200,7 @@ fun StayDetailScreen(stayId: Long, settings: ParkingSettings, onBack: () -> Unit
     }
     val requests by container.authorizationRepository.observeForStay(stayId).collectAsState(initial = emptyList())
     val stay by container.stayRepository.observe(stayId).collectAsState(initial = null)
+    val pausedMap by container.stayRepository.pausedSince.collectAsState(initial = emptyMap())
     val payments by container.stayRepository.observePayments(stayId).collectAsState(initial = emptyList())
     val methods by container.paymentMethodRepository.active.collectAsState(initial = emptyList())
     val agreements by container.agreementRepository.active.collectAsState(initial = emptyList())
@@ -217,7 +219,8 @@ fun StayDetailScreen(stayId: Long, settings: ParkingSettings, onBack: () -> Unit
         val s = stay
         if (s == null) { Text("Cargando…"); return@ScreenScaffold }
 
-        Header(s)
+        val pausedAt = pausedMap[s.uuid]
+        Header(s, paused = pausedAt != null)
         val receipt = vm.receipt
         if (receipt != null) {
             Banner(
@@ -230,7 +233,12 @@ fun StayDetailScreen(stayId: Long, settings: ParkingSettings, onBack: () -> Unit
         if (requests.isNotEmpty()) AuthorizationRequests(requests, onApply = vm::applyNow)
 
         when (s.status) {
-            StayStatus.ACTIVE -> {
+            StayStatus.ACTIVE -> if (pausedAt != null) {
+                // Anulación pedida: sin cobro ni tiempo corriendo hasta que la decidan.
+                MessageCard(PAUSED_BY_VOID)
+                val frozen = TariffCalculator.durationMinutes(s.entryAt, maxOf(pausedAt, s.entryAt))
+                Text("Tiempo detenido en ${DurationFormat.minutes(frozen)} (anulación pedida el ${formatDateTime(pausedAt)}).")
+            } else {
                 val params = remember(s.tariffSnapshot) { TariffSnapshotCodec.decode(s.tariffSnapshot) }
                 val pending = DailyTicket.excessPending(params, TariffCalculator.durationMinutes(s.entryAt, maxOf(now, s.entryAt)))
                 val live = if (pending) null else runCatching { TariffCalculator.calculate(params, s.entryAt, maxOf(now, s.entryAt)) }.getOrNull()
@@ -432,13 +440,13 @@ private fun AuthorizationRequests(list: List<AuthorizationRequestEntity>, onAppl
 }
 
 @Composable
-private fun Header(s: StayEntity) {
+private fun Header(s: StayEntity, paused: Boolean = false) {
     AppCard {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Dimens.gap)) {
             PlateDisplay(s.plate)
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp), horizontalAlignment = Alignment.End) {
                 when (s.status) {
-                    StayStatus.ACTIVE -> StatusChip(StatusKind.INSIDE)
+                    StayStatus.ACTIVE -> if (paused) StatusChip(StatusKind.PENDING, "En pausa: anulación pedida") else StatusChip(StatusKind.INSIDE)
                     StayStatus.CLOSED -> StatusChip(StatusKind.CLOSED)
                     StayStatus.VOIDED -> StatusChip(StatusKind.VOIDED)
                 }

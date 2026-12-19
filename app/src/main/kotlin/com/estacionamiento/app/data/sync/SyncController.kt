@@ -19,12 +19,18 @@ import com.estacionamiento.domain.sync.SyncEngine
 import com.estacionamiento.domain.sync.SyncReport
 import com.estacionamiento.domain.sync.SyncTransport
 import com.estacionamiento.domain.sync.WireOperation
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -243,6 +249,10 @@ class SyncController(
     private var scheduler: SyncScheduler? = null
     private var watcher: Job? = null
     private val passLock = Mutex()
+    @Volatile
+    private var passInFlight: Job? = null
+    /** Las pasadas cortadas o fallidas no afectan a [scope]. */
+    private val passScope = CoroutineScope(scope.coroutineContext + SupervisorJob(scope.coroutineContext[Job]))
 
     private val forced get() = alwaysOn && isConfigured
 
@@ -280,7 +290,27 @@ class SyncController(
         return runPass(transport).also { settings.saveReport(it) }
     }
 
+    /**
+     * Una pasada, de a una. Corre aparte para que [exclusive] pueda cortarla: con mala señal
+     * cada llamada al servidor puede tardar hasta que vence su plazo, y quien desbloquea con
+     * su PIN no debe esperar eso. Lo que quedó «enviándose» vuelve a la cola en la próxima.
+     */
     private suspend fun runPass(transport: SyncTransport): SyncReport = passLock.withLock {
+        val pass = passScope.async { passBody(transport) }
+        passInFlight = pass
+        try {
+            pass.await()
+        } catch (e: CancellationException) {
+            // Si quien pidió la pasada fue cancelado, se propaga; si solo se cortó la pasada, se reintenta.
+            currentCoroutineContext().ensureActive()
+            SyncReport(SyncReport.Outcome.RETRY_LATER, error = INTERRUPTED)
+        } finally {
+            passInFlight = null
+            withContext(NonCancellable) { pass.cancelAndJoin() }
+        }
+    }
+
+    private suspend fun passBody(transport: SyncTransport): SyncReport {
         val others = othersFactory()
         // Entre varias sesiones se respeta el orden de la cola (ver MultiAuthorSync).
         val report = try {
@@ -294,7 +324,7 @@ class SyncController(
             withContext(NonCancellable) { others.forEach { runCatching { it.close() } } }
         }
         runCatching { afterPass() }
-        report
+        return report
     }
 
     /**
@@ -309,8 +339,14 @@ class SyncController(
         return transport.operationReviews(operationIds)
     }
 
-    /** Ejecuta [block] sin ninguna pasada en curso (por ejemplo, al cambiar la sesión activa). */
-    suspend fun <T> exclusive(block: suspend () -> T): T = passLock.withLock { block() }
+    /**
+     * Ejecuta [block] sin ninguna pasada en curso (por ejemplo, al cambiar la sesión activa).
+     * No espera a que termine la pasada en curso: la corta, y la siguiente retoma lo pendiente.
+     */
+    suspend fun <T> exclusive(block: suspend () -> T): T {
+        passInFlight?.cancel()
+        return passLock.withLock { block() }
+    }
 
     private fun start() {
         background.schedule()
@@ -326,6 +362,10 @@ class SyncController(
             // Cada operación nueva pide una pasada (salvo durante la espera entre reintentos).
             watcher = scope.launch { unsentCount.drop(1).collect { s.request(SyncTrigger.NEW_OPERATION) } }
         }
+    }
+
+    companion object {
+        const val INTERRUPTED = "Envío interrumpido (cambio de sesión): se retoma enseguida"
     }
 
     private fun stop() {

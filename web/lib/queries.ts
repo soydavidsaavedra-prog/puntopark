@@ -1,4 +1,5 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
+import { readTiers } from "@/lib/tariffForm";
 import { describeError, type QueryProblem } from "@/lib/errors";
 import { modeFilter, PAGE_SIZE, rangeOf, type STAY_MODE, type STAY_STATUS } from "@/lib/filters";
 import type { Component, EvaluationStatus } from "@/lib/performance";
@@ -55,6 +56,8 @@ export async function listStays(
   f: {
     page: number; plate: string; status: (typeof STAY_STATUS)[number]; mode: (typeof STAY_MODE)[number];
     range?: DateRange<"entry_at" | "exit_at">;
+    /** Estadías que no se listan (p. ej. en pausa por anulación). */
+    exclude?: string[];
   },
 ): Promise<Result<Paged<StayRow>>> {
   let q = supabase
@@ -69,6 +72,7 @@ export async function listStays(
   if (f.plate) q = q.ilike("plate", `%${f.plate}%`);
   q = inRange(q, f.range);
   if (f.status !== "todos") q = q.eq("status", f.status);
+  if (f.exclude?.length) q = q.not("id", "in", `(${f.exclude.join(",")})`);
   const m = modeFilter(f.mode);
   if (m && "like" in m) q = q.like("tariff_snapshot", m.like);
   if (m && "notLike" in m) q = q.not("tariff_snapshot", "like", m.notLike);
@@ -378,16 +382,31 @@ export async function listPaymentMethods(supabase: SupabaseClient): Promise<Resu
 
 export type TariffRow = {
   id: string; name: string; active: boolean;
-  versions: { version: number; mode: string; unit_price_clp: number; unit_minutes: number; grace_minutes: number; grace_mode: string; valid_from: string; valid_to: string | null }[];
+  versions: {
+    version: number; mode: string; unit_price_clp: number; unit_minutes: number; grace_minutes: number; grace_mode: string;
+    valid_from: string; valid_to: string | null;
+    /** Tramos (paso 4 del servidor). Vacío si no tiene o si el servidor aún no tiene la columna. */
+    tiers: { up_to_minutes: number; price_clp: number }[];
+  }[];
 };
 
-export async function listTariffs(supabase: SupabaseClient): Promise<Result<TariffRow[]>> {
-  const { data, error } = await supabase
-    .from("tariff")
-    .select(`id, name, active, versions:tariff_version!tariff_version_tariff_id_fkey(version, mode, unit_price_clp, unit_minutes,
-             grace_minutes, grace_mode, valid_from, valid_to)`)
-    .order("name");
-  return { data: (data ?? []) as unknown as TariffRow[], problem: describeError(error) };
+const TARIFF_VERSION_COLUMNS = "version, mode, unit_price_clp, unit_minutes, grace_minutes, grace_mode, valid_from, valid_to";
+
+export async function listTariffs(supabase: SupabaseClient): Promise<Result<TariffRow[]> & { editable: boolean }> {
+  const select = (cols: string) =>
+    supabase.from("tariff").select(`id, name, active, versions:tariff_version!tariff_version_tariff_id_fkey(${cols})`).order("name");
+  const withTiers = await select(`${TARIFF_VERSION_COLUMNS}, tiers`);
+  // Sin el paso 4 (no existe la columna tiers): se muestra igual, pero no se puede editar.
+  if (withTiers.error?.code === "42703") {
+    const { data, error } = await select(TARIFF_VERSION_COLUMNS);
+    const rows = ((data ?? []) as unknown as TariffRow[]).map((t) => ({ ...t, versions: t.versions.map((v) => ({ ...v, tiers: [] })) }));
+    return { data: rows, problem: describeError(error), editable: false };
+  }
+  const rows = ((withTiers.data ?? []) as unknown as TariffRow[]).map((t) => ({
+    ...t,
+    versions: t.versions.map((v) => ({ ...v, tiers: readTiers(v.tiers) })),
+  }));
+  return { data: rows, problem: describeError(withTiers.error), editable: !withTiers.error };
 }
 
 /** Instantáneas de tarifa usadas en las últimas estadías visibles (para ver qué cobra la app). */
@@ -811,4 +830,37 @@ export async function previewBonus(supabase: SupabaseClient, versionId: string, 
   });
   if (isMissingOnServer(error)) return { available: false, data: null, problem: null };
   return { available: true, data: (data ?? null) as BonusPreview | null, problem: describeError(error) };
+}
+
+// ───────────────────────── Anulaciones en pausa (paso 5) ─────────────────────────
+
+/**
+ * Estadías dentro con una anulación pedida y sin decidir (o autorizada y sin aplicar): quedan
+ * en pausa, fuera de «vehículos dentro». id de estadía → hora en que se pidió. Sin el paso 5
+ * en el servidor, se calcula con las solicitudes que el personal ya puede leer.
+ */
+export async function pausedStays(supabase: SupabaseClient): Promise<Result<Map<string, string>>> {
+  const rpc = await supabase.rpc("paused_stay_ids");
+  if (!rpc.error) {
+    const rows = (rpc.data ?? []) as { stay_id: string; requested_at: string }[];
+    return { data: new Map(rows.map((r) => [r.stay_id, r.requested_at])), problem: null };
+  }
+  if (!isMissingOnServer(rpc.error)) return { data: new Map(), problem: describeError(rpc.error) };
+  const dayAgo = new Date(Date.now() - 24 * 3600 * 1000).toISOString();
+  const { data, error } = await supabase
+    .from("authorization_request")
+    .select("stay_id, requested_at, status, decided_at, stay:stay!authorization_request_stay_id_fkey(status)")
+    .eq("request_type", "STAY_VOID")
+    .in("status", ["PENDING_AUTHORIZATION", "AUTHORIZED"]);
+  if (error) return { data: new Map(), problem: describeError(error) };
+  const out = new Map<string, string>();
+  for (const r of (data ?? []) as unknown as {
+    stay_id: string; requested_at: string; status: string; decided_at: string | null; stay: { status: string } | null;
+  }[]) {
+    const since = r.status === "AUTHORIZED" ? r.decided_at : r.requested_at;
+    if (r.stay?.status !== "ACTIVE" || !since || since < dayAgo) continue;
+    const prev = out.get(r.stay_id);
+    if (!prev || r.requested_at < prev) out.set(r.stay_id, r.requested_at);
+  }
+  return { data: out, problem: null };
 }

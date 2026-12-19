@@ -19,9 +19,14 @@ import io.github.jan.supabase.exceptions.HttpRequestException
 import io.github.jan.supabase.exceptions.RestException
 import io.github.jan.supabase.postgrest.Postgrest
 import io.github.jan.supabase.postgrest.from
+import io.github.jan.supabase.postgrest.postgrest
 import io.github.jan.supabase.postgrest.query.Columns
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.datetime.Clock
 import kotlinx.serialization.json.Json
@@ -44,7 +49,11 @@ import kotlinx.serialization.json.put
 class SupabaseAccountGateway(
     private val config: AccountConfig,
     private val vault: ProfileVault,
-) : AccountGateway, TeamGateway, ConfigGateway, SessionHost {
+    /** La sesión activa quedó lista para usar con el servidor (p. ej. se renovó al volver la red). */
+    private val onSessionReady: () -> Unit = {},
+    /** false solo en pruebas: sin ciclo de vida ni preferencias de Android. */
+    androidPlatform: Boolean = true,
+) : AccountGateway, TeamGateway, ConfigGateway, SharedStaysGateway, SessionHost {
 
     /** Quién tiene el teléfono desbloqueado: su sesión es la del cliente principal. */
     @Volatile
@@ -57,13 +66,37 @@ class SupabaseAccountGateway(
             sessionManager = VaultSessionManager(vault) { activeUser }
             autoLoadFromStorage = true
             autoSaveToStorage = true
+            if (!androidPlatform) {
+                enableLifecycleCallbacks = false
+                codeVerifierCache = MemoryCodeVerifierCache()
+            }
         }
         install(Postgrest)
     }
 
+    /** Renovación de la sesión activa, aparte de quien desbloquea: sin red puede tardar mucho. */
+    private val refreshScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+    @Volatile
+    private var refreshJob: Job? = null
+
+    /**
+     * Hay alguien desbloqueado y su sesión sirve ahora para hablar con el servidor (no está
+     * vencida). Sin red una sesión puede quedar vencida un buen rato: se espera a que se renueve.
+     */
+    internal fun sessionUsable(): Boolean {
+        if (activeUser == null) return false
+        val session = client.auth.currentSessionOrNull() ?: return false
+        return session.expiresAt > Clock.System.now() + 30.seconds
+    }
+
     /** Envío de la cola con la sesión de quien desbloqueó el teléfono (solo sus operaciones). */
     fun syncTransport(deviceName: String): SupabaseSyncTransport =
-        SupabaseSyncTransport(client, deviceName, userIdOf = { activeUser?.takeIf { client.auth.currentSessionOrNull() != null } })
+        SupabaseSyncTransport(
+            client, deviceName,
+            userIdOf = { activeUser?.takeIf { client.auth.currentSessionOrNull() != null } },
+            // Con la sesión vencida (sin red hace rato) no se envía: el servidor respondería 401.
+            prepare = { sessionUsable() },
+        )
 
     // ───────────── Sesiones por persona (acceso rápido) ─────────────
 
@@ -101,21 +134,48 @@ class SupabaseAccountGateway(
         }
     }
 
+    /**
+     * Nunca espera a la red. supabase-kt (3.0.2), al importar una sesión vencida con renovación
+     * automática, intenta renovarla dentro de la misma llamada y, sin conexión, reintenta cada
+     * 10 s para siempre: el PIN no terminaba de abrir y la app quedaba pegada. Ahora la sesión
+     * se carga tal cual (sin red) y la renovación corre aparte; cuando lo logra, avisa.
+     */
     override suspend fun activate(userId: String, sessionJson: String) {
+        refreshJob?.cancel()
         activeUser = userId
-        client.auth.importSession(decodeSession(sessionJson))
+        client.auth.importSession(decodeSession(sessionJson), autoRefresh = false)
+        refreshJob = refreshScope.launch {
+            try {
+                // Vigente: programa la renovación y vuelve enseguida. Vencida: reintenta hasta
+                // que vuelva la red (o el servidor la rechace).
+                client.auth.startAutoRefreshForCurrentSession()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                return@launch
+            }
+            if (activeUser == userId && sessionUsable()) onSessionReady()
+        }
     }
 
     override suspend fun deactivate() {
+        refreshJob?.cancel()
+        refreshJob = null
         activeUser = null
         // Solo la quita del cliente: la sesión guardada de esa persona sigue en el almacén.
         runCatching { client.auth.clearSession() }
     }
 
-    override suspend fun activeProfile(userId: String): RoleCheck = try {
-        parseOwnProfile(fetchOwnProfileJson(userId))
-    } catch (e: AccountException) {
-        RoleCheck.Unavailable(e.error.message)
+    override suspend fun activeProfile(userId: String): RoleCheck {
+        // Sin una sesión vigente la consulta saldría sin cuenta y el servidor devolvería «sin
+        // perfil», como si la hubieran desactivado. Se espera un poco a que se renueve.
+        withTimeoutOrNull(20_000) { client.auth.sessionStatus.first { sessionUsable() } }
+        if (!sessionUsable()) return RoleCheck.Unavailable(AccountError.NETWORK.message)
+        return try {
+            parseOwnProfile(fetchOwnProfileJson(userId))
+        } catch (e: AccountException) {
+            RoleCheck.Unavailable(e.error.message)
+        }
     }
 
     override suspend fun revoke(sessionJson: String) {
@@ -216,11 +276,30 @@ class SupabaseAccountGateway(
                 Columns.list(
                     "tariff_id", "version", "mode", "unit_price_clp", "unit_minutes", "fraction_minutes",
                     "grace_minutes", "grace_mode", "max_amount_clp", "max_window_minutes", "rounding_step",
-                    "rounding", "valid_from", "valid_to",
+                    "rounding", "valid_from", "valid_to", "tiers",
                 ),
             ).data,
             methods = client.from("payment_method").select(Columns.list("id", "name", "kind", "active", "sort_order")).data,
         )
+    }
+
+    // ───────────── Vehículos compartidos entre teléfonos (lectura de miembro) ─────────────
+
+    override suspend fun fetchActiveIdsJson(): String = mapped {
+        // Sin sesión, RLS respondería una lista vacía, que se confundiría con «no queda nadie».
+        if (client.auth.currentSessionOrNull() == null) throw AccountException(AccountError.NOT_SIGNED_IN)
+        client.from("stay").select(Columns.list("id", "entry_device_id")) { filter { eq("status", "ACTIVE") } }.data
+    }
+
+    override suspend fun fetchStaysJson(uuids: List<String>): String = mapped {
+        if (client.auth.currentSessionOrNull() == null) throw AccountException(AccountError.NOT_SIGNED_IN)
+        if (uuids.isEmpty()) "[]"
+        else client.from("stay").select(Columns.list(*SHARED_STAY_COLUMNS.toTypedArray())) { filter { isIn("id", uuids) } }.data
+    }
+
+    override suspend fun fetchPausedJson(): String = mapped {
+        if (client.auth.currentSessionOrNull() == null) throw AccountException(AccountError.NOT_SIGNED_IN)
+        client.postgrest.rpc("paused_stay_ids", buildJsonObject { }).data
     }
 
     private fun currentUser(): AccountUser? {
