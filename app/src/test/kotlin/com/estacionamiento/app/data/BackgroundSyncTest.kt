@@ -58,12 +58,15 @@ class BackgroundSyncTest {
 
     private class FakeTransport : SyncTransport {
         var failWith: Exception? = null
+        var slowMillis = 1_000L
+        @Volatile var calls = 0
         val batches = mutableListOf<List<String>>()
         override suspend fun hasSession() = true
         override suspend fun registerDevice(deviceId: String) = Unit
         override suspend fun ingest(deviceId: String, batchJson: String): String {
             // Una respuesta lenta: deja tiempo a que llegue otra pasada en paralelo.
-            delay(1_000)
+            calls++
+            delay(slowMillis)
             failWith?.let { throw it }
             val ids = Regex("\"operationId\":\"([^\"]+)\"").findAll(batchJson).map { it.groupValues[1] }.toList()
             batches += ids
@@ -199,6 +202,30 @@ class BackgroundSyncTest {
         assertEquals(SyncState.PENDING, db.syncOperationDao().forStay(stay.uuid).single().state)
         t.failWith = null
         assertEquals(1, c.runBackgroundPass()!!.synced)
+    }
+
+    @Test
+    fun changingTheSessionCutsASlowPassInsteadOfWaitingAndLosesNothing() = runTest {
+        settings.enable()
+        val stay = enter("FOND15")
+        // Mala señal: el servidor tarda mucho en responder.
+        val t = FakeTransport().apply { slowMillis = 60_000 }
+        val c = controller(backgroundScope, t)
+        val pass = async { c.runBackgroundPass() }
+        // Hasta que la pasada esté esperando al servidor (Room corre en sus propios hilos).
+        while (t.calls == 0) { Thread.sleep(5); delay(10) }
+        val before = testScheduler.currentTime
+        c.exclusive { }
+        // Quien desbloquea con su PIN no espera el minuto de la pasada.
+        assertTrue(testScheduler.currentTime - before < 1_000)
+        val report = pass.await()!!
+        assertEquals(SyncReport.Outcome.RETRY_LATER, report.outcome)
+        assertEquals(SyncController.INTERRUPTED, report.error)
+        // La siguiente pasada retoma lo que quedó a medio enviar, una sola vez.
+        t.slowMillis = 1_000
+        assertEquals(1, c.runBackgroundPass()!!.synced)
+        assertEquals(SyncState.SYNCED, db.syncOperationDao().forStay(stay.uuid).single().state)
+        assertEquals(1, t.batches.size)
     }
 
     @Test
