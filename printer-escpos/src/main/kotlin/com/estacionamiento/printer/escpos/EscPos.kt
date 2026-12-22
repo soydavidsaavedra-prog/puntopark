@@ -25,6 +25,15 @@ object EscPos {
 
     val LF = byteArrayOf(0x0A)
 
+    /**
+     * Ceros que completan una imagen que quedó a medias. Tras un envío cortado la impresora
+     * sigue esperando los puntos que faltan y toma como imagen el comienzo del ticket
+     * siguiente, cuyo QR sale entonces como letras «ÿ» y «ð» (visto en papel el 20-12-2026).
+     * Los ceros salen en blanco dentro de la imagen y fuera de ella no imprimen nada.
+     * Alcanza para el QR más grande de [QrRaster]: 240 filas de ancho completo.
+     */
+    fun finishPendingImage() = ByteArray(PRINT_WIDTH_DOTS / 8 * QrRaster.TARGET_DOTS)
+
     /** ESC a n : alineación. */
     fun align(mode: Int) = byteArrayOf(0x1B, 0x61, mode.toByte())
 

@@ -1,5 +1,6 @@
 package com.estacionamiento.app.printer
 
+import com.estacionamiento.printer.escpos.EscPos
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.delay
@@ -134,6 +135,36 @@ class PrinterSessionTest {
         assertTrue(error!!.contains("Broken pipe"))
         advanceTimeBy(1_001); runCurrent()
         assertTrue(s.isConnected) // reconectó automáticamente
+    }
+
+    @Test
+    fun leavingTheScreenDoesNotCutTheTicket() = runTest {
+        val f = FakeFactory()
+        val s = session(f)
+        s.connect()
+        val screen = launch { s.send("A".toByteArray()) }
+        runCurrent()
+        assertEquals(listOf("inicio:A"), f.events)
+        screen.cancel() // «Volver al panel» a mitad del envío
+        assertNull(s.send("B".toByteArray()))
+        assertEquals(listOf("inicio:A", "fin:A", "inicio:B", "fin:B"), f.events)
+    }
+
+    @Test
+    fun cleansThePrinterAfterAnIncompleteSend() = runTest {
+        val f = FakeFactory()
+        val s = session(f)
+        val clean = "inicio:" + String(EscPos.finishPendingImage())
+        s.connect()
+        f.links.last().failWrites = true
+        assertNotNull(s.send("A".toByteArray()))
+        assertNull(s.send("B".toByteArray()))
+        assertNull(s.send("C".toByteArray()))
+        assertEquals(listOf(clean, "inicio:B", "inicio:C"), f.events.filter { it.startsWith("inicio") })
+        f.events.clear()
+        s.markIncomplete() // la app se cerró a mitad de un ticket
+        s.query(byteArrayOf(0x10, 0x04, 0x04), timeoutMillis = 100)
+        assertEquals(clean, f.events.first())
     }
 
     @Test

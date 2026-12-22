@@ -1,7 +1,9 @@
 package com.estacionamiento.app.printer
 
+import com.estacionamiento.printer.escpos.EscPos
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -10,6 +12,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import java.io.IOException
 
@@ -44,6 +47,8 @@ sealed class LinkState {
  * - un único enlace a la vez y escrituras serializadas ([Mutex]);
  * - detecta la caída del enlace (fin de lectura) y reconecta con espera
  *   progresiva hasta [backoffMillis].size intentos;
+ * - un envío empezado se termina aunque se cierre la pantalla que lo pidió; si se corta
+ *   igual (enlace caído), antes del siguiente se limpia la impresora;
  * - una desconexión manual no dispara la reconexión automática.
  */
 class PrinterSession(
@@ -60,6 +65,10 @@ class PrinterSession(
     private var readerJob: Job? = null
     private var reconnectJob: Job? = null
     private var manualDisconnect = false
+
+    /** El último envío no terminó: la impresora puede estar esperando el resto de una imagen. */
+    @Volatile
+    private var incomplete = false
     private val incoming = Channel<ByteArray>(Channel.CONFLATED)
 
     val isConnected get() = _state.value is LinkState.Connected
@@ -84,18 +93,27 @@ class PrinterSession(
 
     /**
      * Envía [data]. Si no hay enlace, intenta conectar una vez. Devuelve null si
-     * la pila Bluetooth aceptó todos los bytes, o el mensaje de error.
+     * la pila Bluetooth aceptó todos los bytes, o el mensaje de error. Una vez que
+     * empieza no se cancela: un ticket a medias estropea también el siguiente.
      */
-    suspend fun send(data: ByteArray): String? = mutex.withLock {
+    suspend fun send(data: ByteArray): String? = mutex.withLock { withContext(NonCancellable) { sendLocked(data) } }
+
+    /** Un envío anterior quedó a medias (p. ej. la app se cerró): limpiar antes del siguiente. */
+    fun markIncomplete() { incomplete = true }
+
+    private suspend fun sendLocked(data: ByteArray): String? {
         if (link == null) {
             reconnectJob?.cancel()
             manualDisconnect = false
-            if (!openLocked(LinkState.Connecting)) return@withLock "Impresora no conectada"
+            if (!openLocked(LinkState.Connecting)) return "Impresora no conectada"
         }
-        val l = link ?: return@withLock "Impresora no conectada"
-        try {
+        val l = link ?: return "Impresora no conectada"
+        return try {
+            finishPendingImage(l)
             val start = System.currentTimeMillis()
+            incomplete = true
             l.write(data)
+            incomplete = false
             log("Envío: ${data.size} bytes aceptados en ${System.currentTimeMillis() - start} ms (no confirma impresión)")
             null
         } catch (e: Exception) {
@@ -108,12 +126,22 @@ class PrinterSession(
         }
     }
 
+    private suspend fun finishPendingImage(l: PrinterLink) {
+        if (!incomplete) return
+        log("El envío anterior quedó a medias: se limpia la impresora")
+        l.write(EscPos.finishPendingImage())
+        incomplete = false
+    }
+
     /** Envía [request] (p. ej. DLE EOT) y espera una respuesta. null = sin respuesta. */
     suspend fun query(request: ByteArray, timeoutMillis: Long = 1_500): ByteArray? = mutex.withLock {
         val l = link ?: return@withLock null
         while (incoming.tryReceive().isSuccess) { /* descartar datos viejos */ }
         try {
-            l.write(request)
+            withContext(NonCancellable) {
+                finishPendingImage(l)
+                l.write(request)
+            }
         } catch (e: Exception) {
             if (e is kotlinx.coroutines.CancellationException) throw e
             log("Consulta de estado: error al enviar — ${e.message}")

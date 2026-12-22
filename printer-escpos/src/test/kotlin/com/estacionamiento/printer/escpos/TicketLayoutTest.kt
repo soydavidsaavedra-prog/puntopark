@@ -112,4 +112,39 @@ class TicketLayoutTest {
         assertTrue(texts(TicketLayout.exitLines(d)).any { it.text == "Cortesia: 10 min (se descuentan)" })
         assertFalse(texts(TicketLayout.exitLines(d.copy(grace = null))).any { it.text.contains("Cortesia") })
     }
+
+    /** Impresora mínima: devuelve lo que saldría como texto; las imágenes consumen sus bytes. */
+    private fun printedText(bytes: ByteArray): String {
+        val out = StringBuilder()
+        var i = 0
+        fun next() = if (i < bytes.size) bytes[i++].toInt() and 0xFF else 0
+        while (i < bytes.size) {
+            when (val b = next()) {
+                0x1B -> if (next() != 0x40) next()
+                0x1D -> if (next() == 0x76) {
+                    next(); next()
+                    val perRow = next() + next() * 256
+                    val rows = next() + next() * 256
+                    i += perRow * rows
+                } else next()
+                else -> if (b >= 0x20 || b == 0x0A) out.append(b.toChar())
+            }
+        }
+        return out.toString()
+    }
+
+    @Test
+    fun ticketAfterACutOneIsCleanOnlyWhenThePendingImageIsFinished() {
+        val ticket = TicketLayout.encode(TicketLayout.entryLines(entry))
+        val good = printedText(ticket)
+        assertFalse(good.any { it.code >= 0x80 })
+        // Sin limpiar: el QR del segundo ticket sale como letras (la falla vista en papel).
+        val cutInQr = ticket.copyOf(8192)
+        assertTrue(printedText(cutInQr + ticket).any { it.code >= 0x80 })
+        for (cut in 0..ticket.size) {
+            val text = printedText(ticket.copyOf(cut) + EscPos.finishPendingImage() + ticket)
+            assertTrue("corte en $cut", text.endsWith(good))
+            assertFalse("corte en $cut", text.any { it.code >= 0x80 })
+        }
+    }
 }

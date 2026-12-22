@@ -46,7 +46,9 @@ class PrintFlowTest {
             if (error == null) sent += data
             return error
         }
+        var incomplete = false
         override suspend fun paperStatus() = paper
+        override fun markIncomplete() { incomplete = true }
     }
 
     private val context: Context = ApplicationProvider.getApplicationContext()
@@ -174,6 +176,7 @@ class PrintFlowTest {
         val job = db.printJobDao().getById(e.printJobId)!!
         db.printJobDao().update(job.copy(status = PrintStatus.SENDING))
         service.recoverInterrupted()
+        assertTrue(printer.incomplete) // se limpia la impresora antes del siguiente ticket
         assertEquals(PrintStatus.ERROR, db.printJobDao().getById(e.printJobId)!!.status)
         assertEquals(PrintStatus.ERROR, db.stayDao().getById(e.stay.id)!!.printStatus)
     }

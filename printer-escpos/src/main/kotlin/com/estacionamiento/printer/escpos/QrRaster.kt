@@ -14,7 +14,9 @@ import com.google.zxing.qrcode.decoder.ErrorCorrectionLevel
  * facilitar la lectura con la cámara.
  */
 object QrRaster {
-    fun encode(payload: String, targetDots: Int = 240, marginModules: Int = 4): ByteArray {
+    const val TARGET_DOTS = 240
+
+    fun encode(payload: String, targetDots: Int = TARGET_DOTS, marginModules: Int = 4): ByteArray {
         val matrix = QrMatrix.encode(payload, marginModules)
         val modules = matrix.size
         val scale = (targetDots / modules).coerceIn(1, 10)

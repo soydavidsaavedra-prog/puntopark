@@ -30,7 +30,9 @@ import com.estacionamiento.printer.escpos.EscPosStatus
 import com.estacionamiento.printer.escpos.ExitReceiptData
 import com.estacionamiento.printer.escpos.PaperStatus
 import com.estacionamiento.printer.escpos.TicketLayout
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.withContext
 import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
@@ -42,10 +44,14 @@ interface PrinterPort {
 
     /** Estado del papel según DLE EOT 4; UNKNOWN si no responde o no hay enlace. */
     suspend fun paperStatus(): PaperStatus
+
+    /** Un envío anterior quedó a medias: hay que limpiar la impresora antes del siguiente. */
+    fun markIncomplete() {}
 }
 
 fun PrinterSession.asPort(): PrinterPort = object : PrinterPort {
     override suspend fun send(data: ByteArray) = this@asPort.send(data)
+    override fun markIncomplete() = this@asPort.markIncomplete()
     override suspend fun paperStatus(): PaperStatus {
         if (!isConnected) return PaperStatus.UNKNOWN
         val r = query(EscPos.statusRequest(4)) ?: return PaperStatus.UNKNOWN
@@ -57,6 +63,7 @@ fun PrinterSession.asPort(): PrinterPort = object : PrinterPort {
  * Cola persistente de impresión. El estado de cada trabajo solo avanza así:
  * PENDING → SENDING → SENT_UNCONFIRMED | ERROR; CONFIRMED solo lo pone el
  * operador. Un fallo de impresión nunca toca la estancia ni crea otra.
+ * Imprimir no se cancela al salir de la pantalla que lo pidió.
  * Reimprimir crea un trabajo nuevo con el mismo código de estancia.
  */
 class PrintService(
@@ -74,14 +81,18 @@ class PrintService(
     /** Marca como error los trabajos que quedaron «Enviando» si la app se cerró a mitad. */
     suspend fun recoverInterrupted() {
         db.withTransaction {
-            jobs.interrupted().forEach { job ->
+            val interrupted = jobs.interrupted()
+            if (interrupted.isNotEmpty()) port.markIncomplete()
+            interrupted.forEach { job ->
                 update(job, PrintStatus.ERROR, error = "Envío interrumpido (la app se cerró). Reintente o reimprima.")
             }
         }
     }
 
     /** Envía un trabajo. Devuelve el estado resultante o un error de datos. */
-    suspend fun print(jobId: Long): AppResult<PrintStatus> {
+    suspend fun print(jobId: Long): AppResult<PrintStatus> = withContext(NonCancellable) { printJob(jobId) }
+
+    private suspend fun printJob(jobId: Long): AppResult<PrintStatus> {
         val job = jobs.getById(jobId) ?: return AppError.NotFound("Trabajo de impresión inexistente").err()
         if (job.status == PrintStatus.CONFIRMED || job.status == PrintStatus.CANCELLED) {
             return AppError.Conflict("Este trabajo ya está ${job.status.label.lowercase()}").err()
@@ -109,7 +120,7 @@ class PrintService(
     }
 
     /** Crea un trabajo de reimpresión del ticket de entrada (mismo código) y lo envía. */
-    suspend fun reprint(stayId: Long): AppResult<Long> {
+    suspend fun reprint(stayId: Long): AppResult<Long> = withContext(NonCancellable) {
         val id = db.withTransaction<AppResult<Long>> {
             val stay = db.stayDao().getById(stayId) ?: return@withTransaction AppError.NotFound("La estancia no existe").err()
             val copy = jobs.maxCopy(stayId, PrintDocumentType.ENTRY_TICKET.name) + 1
@@ -120,11 +131,11 @@ class PrintService(
             jobId.ok()
         }
         if (id is AppResult.Ok) print(id.value)
-        return id
+        id
     }
 
     /** Encola e imprime el comprobante de salida de una estancia cerrada. */
-    suspend fun printExitReceipt(stayId: Long): AppResult<Long> {
+    suspend fun printExitReceipt(stayId: Long): AppResult<Long> = withContext(NonCancellable) {
         val id = db.withTransaction<AppResult<Long>> {
             val stay = db.stayDao().getById(stayId) ?: return@withTransaction AppError.NotFound("La estancia no existe").err()
             if (stay.status != StayStatus.CLOSED) return@withTransaction AppError.Conflict("La estancia no está cerrada").err()
@@ -135,7 +146,7 @@ class PrintService(
             jobId.ok()
         }
         if (id is AppResult.Ok) print(id.value)
-        return id
+        id
     }
 
     /** Página de prueba: se envía directamente, sin cola ni estancia. */
